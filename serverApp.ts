@@ -1,0 +1,884 @@
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import {
+  CATEGORY_CATALOG,
+  SECRET_CATEGORIES,
+  buildAlertPayload,
+  buildUpstreamCompletionsUrl,
+  chatCompletionRequestSchema,
+  classifySeverity,
+  customRuleInputSchema,
+  gatewayStore,
+  getHighSeverityCategories,
+  isSecretCategory,
+  maskSensitiveData,
+  parseEnvRestoreCategories,
+  restoreChatResponse,
+  runMockProvider,
+  sanitizeChatRequest,
+  scanRequestSchema,
+  testRuleSchema,
+  updatePolicySchema,
+  validateCustomRegex,
+  validateUpstreamBaseUrl,
+  webhookCreateSchema,
+  webhookManager,
+  webhookUpdateSchema,
+  type ChatCompletionResponse,
+  type DetectionCategory,
+  type PublicGatewayConfig,
+  type RestorationPolicy,
+  type SecretCategory,
+} from './src/lib/dataveil/index.ts';
+
+const MAX_BODY_BYTES = 256 * 1024; // 256 KB strict MVP request limit
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+export interface GatewayRuntimeOptions {
+  apiKey?: string;
+  upstreamBaseUrl?: string;
+  upstreamApiKey?: string;
+  mockMode?: boolean;
+  restoreCategories?: DetectionCategory[];
+  upstreamTimeoutMs?: number;
+}
+
+function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
+  const apiKey = (overrides?.apiKey ?? process.env.DATAVEIL_API_KEY ?? '').trim();
+  const upstreamBaseUrl = (overrides?.upstreamBaseUrl ?? process.env.UPSTREAM_BASE_URL ?? '').trim();
+  const upstreamApiKey = (overrides?.upstreamApiKey ?? process.env.UPSTREAM_API_KEY ?? '').trim();
+  const envMockFlag = (process.env.DATAVEIL_MOCK_MODE ?? '').trim().toLowerCase();
+
+  const mockMode =
+    overrides?.mockMode !== undefined
+      ? overrides.mockMode
+      : envMockFlag === 'true' || upstreamBaseUrl.length === 0;
+
+  const restoreCategories =
+    overrides?.restoreCategories !== undefined
+      ? overrides.restoreCategories.filter((c) => !isSecretCategory(c))
+      : parseEnvRestoreCategories(process.env.DATAVEIL_RESTORE_CATEGORIES);
+
+  const parsedTimeout = Number(process.env.UPSTREAM_TIMEOUT_MS);
+  const upstreamTimeoutMs =
+    overrides?.upstreamTimeoutMs ??
+    (Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 && parsedTimeout <= 120_000
+      ? parsedTimeout
+      : DEFAULT_TIMEOUT_MS);
+
+  return {
+    apiKey,
+    upstreamBaseUrl,
+    upstreamApiKey,
+    mockMode,
+    restoreCategories,
+    upstreamTimeoutMs,
+  };
+}
+
+/**
+ * Constant-time token comparison using SHA-256 digests so secret length
+ * and prefix timing cannot be leaked.
+ */
+function timingSafeEqualToken(provided: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const b = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function extractBearerOrApiKey(req: Request): string {
+  const auth = req.header('authorization') ?? '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const xApiKey = req.header('x-api-key');
+  if (typeof xApiKey === 'string') {
+    return xApiKey.trim();
+  }
+  return '';
+}
+
+function makeRequestId(): string {
+  return `dv_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function elapsedMs(startNs: bigint): number {
+  const diff = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+  return Math.round(diff * 100) / 100;
+}
+
+/**
+ * Builds the Express application for DataVeil's API gateway.
+ * Exported as a factory so automated tests can mount isolated instances.
+ */
+export function createDataVeilApp(options?: GatewayRuntimeOptions) {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Baseline security headers (never return raw secrets or encourage sniffing)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+
+  // Strict request body size limit to defend against payload abuse
+  app.use(express.json({ limit: MAX_BODY_BYTES }));
+
+  // Handle oversized bodies and malformed JSON safely without stack traces
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, next: NextFunction) => {
+    if (err.type === 'entity.too.large' || err.status === 413) {
+      res.status(413).json({
+        error: {
+          message: `Request body exceeds maximum allowed size of ${MAX_BODY_BYTES} bytes.`,
+          type: 'invalid_request_error',
+          code: 'payload_too_large',
+        },
+      });
+      return;
+    }
+    if (err instanceof SyntaxError && err.status === 400) {
+      res.status(400).json({
+        error: {
+          message: 'Malformed JSON request body.',
+          type: 'invalid_request_error',
+          code: 'invalid_json',
+        },
+      });
+      return;
+    }
+    next(err);
+  });
+
+  // Optional API-key auth middleware for /api/v1/* endpoints
+  const requireGatewayAuth = (req: Request, res: Response, next: NextFunction) => {
+    const cfg = readRuntimeConfig(options);
+    if (!cfg.apiKey) {
+      next();
+      return;
+    }
+    const provided = extractBearerOrApiKey(req);
+    if (!provided || !timingSafeEqualToken(provided, cfg.apiKey)) {
+      res.status(401).json({
+        error: {
+          message: 'Invalid or missing DataVeil API key.',
+          type: 'authentication_error',
+          code: 'unauthorized',
+        },
+      });
+      return;
+    }
+    next();
+  };
+
+  // --- Health & Non-Secret Runtime Config ---
+
+  app.get('/api/health', (_req, res) => {
+    const cfg = readRuntimeConfig(options);
+    res.json({
+      status: 'ok',
+      service: 'dataveil-gateway',
+      mode: cfg.mockMode ? 'mock' : 'upstream',
+      auth_required: Boolean(cfg.apiKey),
+      streaming_supported: false,
+      restore_categories: cfg.restoreCategories,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/config/public', (_req, res) => {
+    const cfg = readRuntimeConfig(options);
+    const payload: PublicGatewayConfig = {
+      mockMode: cfg.mockMode,
+      upstreamConfigured: Boolean(cfg.upstreamBaseUrl),
+      authRequired: Boolean(cfg.apiKey),
+      restoreCategories: cfg.restoreCategories,
+      streamingSupported: false,
+      maxBodyBytes: MAX_BODY_BYTES,
+      upstreamTimeoutMs: cfg.upstreamTimeoutMs,
+      secretCategories: Array.from(SECRET_CATEGORIES) as SecretCategory[],
+    };
+    res.json(payload);
+  });
+
+  // --- Core Privacy Endpoints ---
+
+  /**
+   * POST /api/v1/scan
+   * Dry-run endpoint that detects and masks sensitive values without contacting
+   * any AI provider. Never returns original detected values.
+   */
+  app.post('/api/v1/scan', requireGatewayAuth, (req, res) => {
+    const startNs = process.hrtime.bigint();
+    const requestId = makeRequestId();
+
+    const parsed = scanRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const duration = elapsedMs(startNs);
+      res.setHeader('X-DataVeil-Request-Id', requestId);
+      res.setHeader('X-DataVeil-Masked-Count', '0');
+      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid scan request.',
+          type: 'invalid_request_error',
+          code: 'validation_error',
+        },
+      });
+      return;
+    }
+
+    const policy = gatewayStore.getPolicy();
+    const maskResult = maskSensitiveData(parsed.data.text, policy);
+    const duration = elapsedMs(startNs);
+
+    // Record safe metadata only (no raw text or matched values)
+    gatewayStore.recordEvent({
+      requestId,
+      timestamp: new Date().toISOString(),
+      maskedCount: maskResult.maskedCount,
+      restoredCount: 0,
+      categories: maskResult.categories,
+      processingTimeMs: duration,
+      status: 'scanned',
+      mode: 'scan',
+      httpStatus: 200,
+    });
+
+    // Non-blocking dispatch for webhooks explicitly opted into scan alerts
+    const highCats = getHighSeverityCategories(maskResult.categories);
+    if (highCats.length > 0) {
+      void webhookManager.dispatchForIntercept({
+        requestId,
+        mode: 'scan',
+        categories: maskResult.categories,
+        maskedCount: maskResult.maskedCount,
+      });
+    }
+
+    res.setHeader('X-DataVeil-Request-Id', requestId);
+    res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
+    res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+    res.setHeader('X-DataVeil-Mode', 'scan');
+
+    res.json({
+      request_id: requestId,
+      sanitized_text: maskResult.sanitizedText,
+      masked_count: maskResult.maskedCount,
+      unique_count: maskResult.uniqueCount,
+      categories: maskResult.categories,
+      detections: maskResult.detections.map((d) => ({
+        category: d.category,
+        placeholder: d.placeholder,
+        rule_name: d.ruleName,
+        occurrences: d.occurrences,
+      })),
+      processing_time_ms: duration,
+    });
+  });
+
+  /**
+   * POST /api/v1/chat/completions
+   * OpenAI-compatible privacy proxy.
+   * Masks sensitive values, forwards only sanitized content to either the local
+   * Mock Provider or a validated operator-configured upstream provider, and
+   * restores strictly permitted non-secret placeholders.
+   */
+  app.post('/api/v1/chat/completions', requireGatewayAuth, async (req, res) => {
+    const startNs = process.hrtime.bigint();
+    const requestId = makeRequestId();
+    const cfg = readRuntimeConfig(options);
+
+    const parsed = chatCompletionRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const duration = elapsedMs(startNs);
+      res.setHeader('X-DataVeil-Request-Id', requestId);
+      res.setHeader('X-DataVeil-Masked-Count', '0');
+      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid chat completion request.',
+          type: 'invalid_request_error',
+          code: 'validation_error',
+        },
+      });
+      return;
+    }
+
+    const requestBody = parsed.data;
+
+    // MVP rejects streaming explicitly rather than corrupting placeholder boundaries
+    if (requestBody.stream === true) {
+      const duration = elapsedMs(startNs);
+      gatewayStore.recordEvent({
+        requestId,
+        timestamp: new Date().toISOString(),
+        maskedCount: 0,
+        restoredCount: 0,
+        categories: [],
+        processingTimeMs: duration,
+        status: 'blocked',
+        mode: cfg.mockMode ? 'mock' : 'upstream',
+        model: requestBody.model,
+        httpStatus: 400,
+        note: 'Streaming request rejected (non-streaming MVP)',
+      });
+      res.setHeader('X-DataVeil-Request-Id', requestId);
+      res.setHeader('X-DataVeil-Masked-Count', '0');
+      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.status(400).json({
+        error: {
+          message:
+            'Streaming (stream=true) is not supported in the DataVeil MVP because placeholders must be evaluated on complete messages. Set stream=false and retry.',
+          type: 'invalid_request_error',
+          code: 'streaming_not_supported',
+        },
+      });
+      return;
+    }
+
+    const policy = gatewayStore.getPolicy();
+    const { sanitizedRequest, maskResult } = sanitizeChatRequest(requestBody, policy);
+
+    // Compute restoration allowlist: secrets are always stripped.
+    // In upstream mode, callers may only narrow (intersect) operator policy.
+    // In mock mode, allow non-secret interactive testing via dataveil.restore_categories.
+    const requestedRestore = (requestBody.dataveil?.restore_categories ?? []).filter(
+      (c) => !isSecretCategory(c)
+    );
+
+    let effectiveAllowed: DetectionCategory[];
+    if (cfg.mockMode && requestBody.dataveil?.restore_categories !== undefined) {
+      effectiveAllowed = requestedRestore;
+    } else if (requestBody.dataveil?.restore_categories !== undefined) {
+      const operatorSet = new Set(cfg.restoreCategories);
+      effectiveAllowed = requestedRestore.filter((c) => operatorSet.has(c));
+    } else {
+      effectiveAllowed = cfg.restoreCategories;
+    }
+
+    const restorationPolicy: RestorationPolicy = {
+      enabled: effectiveAllowed.length > 0,
+      allowedCategories: effectiveAllowed,
+      allowSecretRestoration: false, // Hard invariant: never restore secrets automatically
+    };
+
+    try {
+      let rawProviderResponse: ChatCompletionResponse;
+      let mockReceivedPreview: string | undefined;
+      let mockRawReplyPreview: string | undefined;
+
+      if (cfg.mockMode) {
+        const mockRun = runMockProvider({
+          ...sanitizedRequest,
+          dataveil: requestBody.dataveil,
+        });
+        rawProviderResponse = mockRun.response;
+        mockReceivedPreview = mockRun.receivedPreview;
+        mockRawReplyPreview =
+          typeof mockRun.response.choices[0]?.message.content === 'string'
+            ? mockRun.response.choices[0].message.content
+            : undefined;
+      } else {
+        // Validate operator-configured upstream URL against SSRF rules
+        const validatedUrl = validateUpstreamBaseUrl(cfg.upstreamBaseUrl);
+        if (!validatedUrl.ok) {
+          const duration = elapsedMs(startNs);
+          gatewayStore.recordEvent({
+            requestId,
+            timestamp: new Date().toISOString(),
+            maskedCount: maskResult.maskedCount,
+            restoredCount: 0,
+            categories: maskResult.categories,
+            processingTimeMs: duration,
+            status: 'blocked',
+            mode: 'upstream',
+            model: requestBody.model,
+            httpStatus: 502,
+            note: 'Blocked unsafe upstream URL configuration',
+          });
+          res.status(502).json({
+            error: {
+              message: `Upstream provider configuration rejected: ${validatedUrl.reason}`,
+              type: 'configuration_error',
+              code: 'unsafe_upstream_url',
+            },
+          });
+          return;
+        }
+
+        const targetUrl = buildUpstreamCompletionsUrl(validatedUrl.url);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), cfg.upstreamTimeoutMs);
+
+        try {
+          const upstreamHeaders: Record<string, string> = {
+            'Content-Type': 'application/json',
+          };
+          if (cfg.upstreamApiKey) {
+            upstreamHeaders.Authorization = `Bearer ${cfg.upstreamApiKey}`;
+          }
+
+          const upstreamRes = await fetch(targetUrl, {
+            method: 'POST',
+            headers: upstreamHeaders,
+            body: JSON.stringify(sanitizedRequest),
+            signal: controller.signal,
+          });
+
+          if (!upstreamRes.ok) {
+            const duration = elapsedMs(startNs);
+            gatewayStore.recordEvent({
+              requestId,
+              timestamp: new Date().toISOString(),
+              maskedCount: maskResult.maskedCount,
+              restoredCount: 0,
+              categories: maskResult.categories,
+              processingTimeMs: duration,
+              status: 'error',
+              mode: 'upstream',
+              model: requestBody.model,
+              httpStatus: upstreamRes.status,
+              note: `Upstream returned HTTP ${upstreamRes.status}`,
+            });
+            res.setHeader('X-DataVeil-Request-Id', requestId);
+            res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
+            res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+            res.status(upstreamRes.status).json({
+              error: {
+                message: `Upstream provider returned HTTP ${upstreamRes.status}.`,
+                type: 'upstream_error',
+                code: 'upstream_request_failed',
+              },
+            });
+            return;
+          }
+
+          rawProviderResponse = (await upstreamRes.json()) as ChatCompletionResponse;
+          if (!rawProviderResponse || !Array.isArray(rawProviderResponse.choices)) {
+            throw new Error('Upstream response missing valid choices array.');
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+
+      const { response: restoredResponse, stats: restoreStats } = restoreChatResponse(
+        rawProviderResponse,
+        maskResult,
+        restorationPolicy
+      );
+
+      // Explicitly drop ephemeral placeholder mapping from local scope when response finishes
+      maskResult.mapping.clear();
+
+      const duration = elapsedMs(startNs);
+
+      gatewayStore.recordEvent({
+        requestId,
+        timestamp: new Date().toISOString(),
+        maskedCount: maskResult.maskedCount,
+        restoredCount: restoreStats.restoredCount,
+        categories: maskResult.categories,
+        processingTimeMs: duration,
+        status: cfg.mockMode ? 'mock_proxied' : 'upstream_proxied',
+        mode: cfg.mockMode ? 'mock' : 'upstream',
+        model: restoredResponse.model || requestBody.model,
+        httpStatus: 200,
+      });
+
+      // Dispatch redacted high-severity webhook alerts asynchronously
+      const highCats = getHighSeverityCategories(maskResult.categories);
+      if (highCats.length > 0) {
+        void webhookManager.dispatchForIntercept({
+          requestId,
+          mode: cfg.mockMode ? 'mock' : 'upstream',
+          categories: maskResult.categories,
+          maskedCount: maskResult.maskedCount,
+        });
+      }
+
+      res.setHeader('X-DataVeil-Request-Id', requestId);
+      res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
+      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.setHeader('X-DataVeil-Mode', cfg.mockMode ? 'mock' : 'upstream');
+
+      res.json({
+        ...restoredResponse,
+        dataveil: {
+          request_id: requestId,
+          mode: cfg.mockMode ? 'mock' : 'upstream',
+          masked_count: maskResult.maskedCount,
+          restored_count: restoreStats.restoredCount,
+          skipped_restoration_count: restoreStats.skippedCount,
+          categories_detected: maskResult.categories,
+          restored_categories: restoreStats.restoredCategories,
+          processing_time_ms: duration,
+          ...(cfg.mockMode
+            ? {
+                mock_provider_received: mockReceivedPreview,
+                mock_provider_response_raw: mockRawReplyPreview,
+              }
+            : {}),
+        },
+      });
+    } catch (err) {
+      const duration = elapsedMs(startNs);
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      gatewayStore.recordEvent({
+        requestId,
+        timestamp: new Date().toISOString(),
+        maskedCount: maskResult.maskedCount,
+        restoredCount: 0,
+        categories: maskResult.categories,
+        processingTimeMs: duration,
+        status: 'error',
+        mode: cfg.mockMode ? 'mock' : 'upstream',
+        model: requestBody.model,
+        httpStatus: isTimeout ? 504 : 502,
+        note: isTimeout ? 'Upstream request timed out' : 'Upstream gateway error',
+      });
+
+      res.setHeader('X-DataVeil-Request-Id', requestId);
+      res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
+      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.status(isTimeout ? 504 : 502).json({
+        error: {
+          message: isTimeout
+            ? 'Upstream provider request timed out.'
+            : 'Unable to complete upstream provider request.',
+          type: 'gateway_error',
+          code: isTimeout ? 'upstream_timeout' : 'upstream_error',
+        },
+      });
+    }
+  });
+
+  // --- Rules & Policy Management (Dashboard) ---
+
+  app.get('/api/rules', (_req, res) => {
+    res.json({
+      catalog: CATEGORY_CATALOG,
+      policy: gatewayStore.getPolicy(),
+    });
+  });
+
+  app.put('/api/rules/policy', (req, res) => {
+    const parsed = updatePolicySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid policy update.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    const updated = gatewayStore.updatePolicy({
+      enabledCategories: parsed.data.enabledCategories as Partial<Record<DetectionCategory, boolean>> | undefined,
+      phoneRegion: parsed.data.phoneRegion,
+      configuredNames: parsed.data.configuredNames,
+      configuredIdentifiers: parsed.data.configuredIdentifiers,
+    });
+    res.json({ policy: updated });
+  });
+
+  app.post('/api/rules/custom', (req, res) => {
+    const parsed = customRuleInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid custom rule.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    const regexCheck = validateCustomRegex(parsed.data.pattern, parsed.data.flags ?? 'g');
+    if (!regexCheck.ok) {
+      res.status(400).json({
+        error: {
+          message: regexCheck.error,
+          type: 'invalid_regex',
+        },
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const created = gatewayStore.addCustomRule({
+      id: `rule-${crypto.randomBytes(4).toString('hex')}`,
+      name: parsed.data.name,
+      category: parsed.data.category,
+      pattern: parsed.data.pattern,
+      flags: regexCheck.normalizedFlags,
+      description: parsed.data.description?.trim() || '',
+      enabled: parsed.data.enabled,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    res.status(201).json({ rule: created });
+  });
+
+  app.put('/api/rules/custom/:id', (req, res) => {
+    const parsed = customRuleInputSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid rule update.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    const patch = { ...parsed.data };
+    if (patch.pattern !== undefined || patch.flags !== undefined) {
+      const existing = gatewayStore.getPolicy().customRules.find((r) => r.id === req.params.id);
+      if (!existing) {
+        res.status(404).json({ error: { message: 'Custom rule not found.' } });
+        return;
+      }
+      const regexCheck = validateCustomRegex(
+        patch.pattern ?? existing.pattern,
+        patch.flags ?? existing.flags ?? 'g'
+      );
+      if (!regexCheck.ok) {
+        res.status(400).json({ error: { message: regexCheck.error, type: 'invalid_regex' } });
+        return;
+      }
+      patch.flags = regexCheck.normalizedFlags;
+    }
+
+    const updated = gatewayStore.updateCustomRule(req.params.id, patch);
+    if (!updated) {
+      res.status(404).json({ error: { message: 'Custom rule not found.' } });
+      return;
+    }
+    res.json({ rule: updated });
+  });
+
+  app.delete('/api/rules/custom/:id', (req, res) => {
+    const deleted = gatewayStore.deleteCustomRule(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: { message: 'Custom rule not found.' } });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/rules/test', (req, res) => {
+    const parsed = testRuleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid rule test input.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    const regexCheck = validateCustomRegex(parsed.data.pattern, parsed.data.flags ?? 'g');
+    if (!regexCheck.ok) {
+      res.status(400).json({
+        error: {
+          message: regexCheck.error,
+          type: 'invalid_regex',
+        },
+      });
+      return;
+    }
+
+    const tempPolicy = gatewayStore.getPolicy();
+    // Test strictly the provided rule against the sample text
+    const isolatedPolicy = {
+      enabledCategories: Object.fromEntries(
+        Object.keys(tempPolicy.enabledCategories).map((k) => [k, k === parsed.data.category || k === 'custom'])
+      ) as Record<DetectionCategory, boolean>,
+      phoneRegion: tempPolicy.phoneRegion,
+      configuredNames: [],
+      configuredIdentifiers: [],
+      customRules: [
+        {
+          id: 'temp-test',
+          name: 'Rule Preview',
+          category: parsed.data.category,
+          pattern: parsed.data.pattern,
+          flags: regexCheck.normalizedFlags,
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    };
+
+    const result = maskSensitiveData(parsed.data.sampleText, isolatedPolicy);
+    // Filter detections to the rule preview only (no built-in leaks)
+    const previewOnly = result.detections.filter((d) => d.ruleName === 'Rule Preview');
+    res.json({
+      sanitized_text: result.sanitizedText,
+      masked_count: result.maskedCount,
+      detections: previewOnly,
+      matched: previewOnly.length > 0,
+    });
+  });
+
+  // --- Safe Activity & Overview Metrics ---
+
+  app.get('/api/activity', (_req, res) => {
+    res.json({
+      events: gatewayStore.getEvents(150),
+    });
+  });
+
+  app.get('/api/stats', (_req, res) => {
+    res.json(gatewayStore.getStats());
+  });
+
+  app.delete('/api/activity/demo', (_req, res) => {
+    gatewayStore.clearDemoEvents();
+    res.json({ cleared: true, stats: gatewayStore.getStats() });
+  });
+
+  // --- High-Severity Webhook Alerting ---
+
+  app.get('/api/webhooks', (_req, res) => {
+    res.json({
+      webhooks: webhookManager.listWebhooks(),
+      deliveries: webhookManager.listDeliveries(100),
+      highSeverityCategories: Array.from(SECRET_CATEGORIES),
+    });
+  });
+
+  app.get('/api/webhooks/deliveries', (_req, res) => {
+    res.json({
+      deliveries: webhookManager.listDeliveries(150),
+    });
+  });
+
+  app.post('/api/webhooks', (req, res) => {
+    const parsed = webhookCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid webhook configuration.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    // Strict SSRF check before accepting any outbound webhook URL
+    const urlCheck = validateUpstreamBaseUrl(parsed.data.url);
+    if (!urlCheck.ok) {
+      res.status(400).json({
+        error: {
+          message: `Webhook URL rejected: ${urlCheck.reason}`,
+          type: 'invalid_webhook_url',
+        },
+      });
+      return;
+    }
+
+    const created = webhookManager.createWebhook({
+      name: parsed.data.name,
+      url: urlCheck.url.toString(),
+      signingSecret: parsed.data.signingSecret,
+      enabled: parsed.data.enabled,
+      minSeverity: parsed.data.minSeverity,
+      categories: parsed.data.categories,
+      triggerOnScan: parsed.data.triggerOnScan,
+    });
+
+    res.status(201).json({ webhook: created });
+  });
+
+  app.put('/api/webhooks/:id', (req, res) => {
+    const parsed = webhookUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid webhook update.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+
+    const patch = { ...parsed.data };
+    if (patch.url !== undefined) {
+      const urlCheck = validateUpstreamBaseUrl(patch.url);
+      if (!urlCheck.ok) {
+        res.status(400).json({
+          error: {
+            message: `Webhook URL rejected: ${urlCheck.reason}`,
+            type: 'invalid_webhook_url',
+          },
+        });
+        return;
+      }
+      patch.url = urlCheck.url.toString();
+    }
+
+    const updated = webhookManager.updateWebhook(req.params.id, patch);
+    if (!updated) {
+      res.status(404).json({ error: { message: 'Webhook not found.' } });
+      return;
+    }
+    res.json({ webhook: updated });
+  });
+
+  app.delete('/api/webhooks/:id', (req, res) => {
+    const deleted = webhookManager.deleteWebhook(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: { message: 'Webhook not found.' } });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/webhooks/:id/test', async (req, res) => {
+    const webhook = webhookManager.getWebhookInternal(req.params.id);
+    if (!webhook) {
+      res.status(404).json({ error: { message: 'Webhook not found.' } });
+      return;
+    }
+
+    const dryRun = Boolean(req.body?.dryRun);
+    const sampleCats: DetectionCategory[] = ['stripe_key', 'api_key'];
+    const severity = classifySeverity(sampleCats) ?? 'critical';
+    const payload = buildAlertPayload({
+      event: 'dataveil.test_alert',
+      requestId: makeRequestId(),
+      severity,
+      mode: 'test',
+      categories: sampleCats,
+      highSeverityCategories: sampleCats,
+      maskedCount: 2,
+    });
+
+    const delivery = await webhookManager.sendToWebhook(webhook, payload, { dryRun });
+    res.json({ delivery, payload });
+  });
+
+  // Final catch-all error handler (never expose internal stack traces)
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[dataveil] unhandled server error:', err.name);
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: {
+          message: 'An internal gateway error occurred.',
+          type: 'internal_error',
+        },
+      });
+    }
+  });
+
+  return app;
+}

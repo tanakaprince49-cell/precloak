@@ -1,0 +1,6 @@
+{
+  "name": "DataVeil",
+  "description": "An AI data privacy gateway that deterministically detects, masks, and policy-restores sensitive data before requests reach AI providers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

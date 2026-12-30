@@ -1,0 +1,145 @@
+import { useState } from 'react';
+import { Check, Copy, Lock } from 'lucide-react';
+import type { PublicGatewayConfig } from '../lib/dataveil/types.ts';
+
+interface ApiDocsViewProps {
+  config: PublicGatewayConfig | null;
+}
+
+export function ApiDocsView({ config }: ApiDocsViewProps) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+
+  const curlScan = `curl -X POST ${origin}/api/v1/scan \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_DATAVEIL_API_KEY" \\
+  -d '{"text": "<your input text>"}'`;
+
+  const curlChat = `curl -X POST ${origin}/api/v1/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_DATAVEIL_API_KEY" \\
+  -d '{
+    "model": "dataveil-mock-1",
+    "messages": [{"role": "user", "content": "<your message>"}]
+  }'`;
+
+  const sdkSnippet = `import { DataVeil } from "./sdk/dataveil";
+
+const veil = new DataVeil({
+  baseURL: process.env.DATAVEIL_URL!,
+  apiKey: process.env.DATAVEIL_API_KEY!,
+});
+
+const result = await veil.chat.completions.create({
+  model: "your-model",
+  messages: [{ role: "user", content: userMessage }],
+});
+
+console.log(result.choices[0].message.content);
+console.log(result._headers);`;
+
+  const envBlock = `UPSTREAM_BASE_URL=
+UPSTREAM_API_KEY=
+DATAVEIL_API_KEY=
+DATAVEIL_RESTORE_CATEGORIES=
+DATAVEIL_ALERT_WEBHOOK_URL=
+DATAVEIL_ALERT_WEBHOOK_SECRET=`;
+
+  const handleCopy = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const renderCodeBlock = (id: string, title: string, code: string) => (
+    <div className="lg-surface rounded-3xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5">
+      <div className="flex items-center justify-between border-b lg-hairline px-5 py-3.5">
+        <span className="text-xs font-semibold text-[#1E3A63]">{title}</span>
+        <button
+          type="button"
+          onClick={() => handleCopy(code, id)}
+          className="btn-secondary-saas inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
+        >
+          {copiedId === id ? (
+            <>
+              <Check className="h-3 w-3 text-blue-600" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              Copy
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto bg-white/35 p-5 font-mono text-xs leading-6 text-[#18294A]">
+        {code}
+      </pre>
+    </div>
+  );
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="font-display text-3xl font-bold tracking-tight text-[#0B1528] sm:text-4xl">
+          API & SDK
+        </h1>
+        <p className="mt-1.5 text-sm text-[#526480]">
+          Drop-in OpenAI-compatible endpoints, headers, and TypeScript client integration.
+        </p>
+      </div>
+
+      <div className="lg-surface flex items-start gap-3 rounded-2xl px-5 py-3.5 text-xs text-[#3A5173]">
+        <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <span>
+          Upstream provider keys stay strictly server-side via environment variables. Auth is currently{' '}
+          <strong className="font-semibold text-[#0B1528]">
+            {config?.authRequired ? 'enforced via DATAVEIL_API_KEY' : 'open for local preview'}
+          </strong>
+          .
+        </span>
+      </div>
+
+      <section className="lg-surface rounded-3xl overflow-hidden">
+        <div className="border-b lg-hairline px-6 py-4">
+          <h2 className="font-display text-base font-semibold text-[#0B1528]">Endpoints</h2>
+        </div>
+        <div className="divide-y divide-blue-200/35 text-xs">
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
+            <span className="font-mono font-semibold text-blue-700">POST /api/v1/chat/completions</span>
+            <span className="text-[#526480] md:col-span-2">
+              Non-streaming OpenAI-compatible proxy that masks messages and tool arguments before forwarding.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
+            <span className="font-mono font-semibold text-sky-700">POST /api/v1/scan</span>
+            <span className="text-[#526480] md:col-span-2">
+              Dry-run scan returning sanitized text and category/placeholder metadata without contacting any provider.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
+            <span className="font-mono font-semibold text-[#0B1528]">GET /api/health</span>
+            <span className="text-[#526480] md:col-span-2">
+              Returns service status, active mode (mock vs upstream), and configured non-secret restoration categories.
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {renderCodeBlock('curl-chat', 'cURL — Chat completions proxy', curlChat)}
+        {renderCodeBlock('curl-scan', 'cURL — Dry-run scan', curlScan)}
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {renderCodeBlock('sdk-ts', 'TypeScript SDK (sdk/dataveil.ts)', sdkSnippet)}
+        {renderCodeBlock('env-vars', 'Environment variables (.env)', envBlock)}
+      </div>
+    </div>
+  );
+}
