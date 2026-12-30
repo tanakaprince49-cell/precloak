@@ -39,7 +39,7 @@ const SAMPLES: Array<{ id: string; label: string; text: string }> = [
 
 She says her invoice shows the wrong card and she is worried. Her SSN on file is 123-45-6789 and the internal ticket is TCK-47201.
 
-Also, my staging key sk-proj-EXAMPLEfaketoken1234567890 got committed by mistake — is that a problem?
+Also, my staging key ${DEMO_OPENAI_KEY} got committed by mistake — is that a problem?
 
 Server is at 10.0.4.12 if that helps.`,
   },
