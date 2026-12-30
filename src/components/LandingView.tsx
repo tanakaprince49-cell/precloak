@@ -6,7 +6,7 @@ import {
   useSpring,
   useTransform,
 } from 'framer-motion';
-import { ArrowRight, Code2, Lock, ShieldCheck, Terminal } from 'lucide-react';
+import { ArrowRight, Code2, Lock } from 'lucide-react';
 
 type NavTab = 'home' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
 
@@ -26,7 +26,7 @@ const ENGINE_CAPABILITIES = [
   },
   {
     title: 'Personal information',
-    body: 'Email addresses, region-aware phone numbers, configured names, and personal identifiers.',
+    body: 'Email addresses, regional phone numbers, configured names, and personal identifiers.',
   },
   {
     title: 'Custom business rules',
@@ -99,7 +99,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
             className="max-w-[520px] text-[16px] leading-[1.65] text-[#526077] sm:text-[17px]"
           >
             Keep using ChatGPT, Claude, Gemini, and LLM APIs without exposing secrets or personal
-            data. DataVeil masks sensitive values before they leave—and restores only what you
+            data. DataVeil masks sensitive values before they leave, and restores only what you
             approve.
           </motion.p>
 
@@ -117,7 +117,6 @@ export function LandingView({ onNavigate }: LandingViewProps) {
               onClick={() => onNavigate('playground')}
               className="btn-primary-saas inline-flex items-center gap-2 rounded-xl px-5 py-3 text-[13.5px] font-medium"
             >
-              <Terminal className="h-4 w-4" />
               Open Playground
               <ArrowRight className="h-3.5 w-3.5" />
             </motion.button>
@@ -140,10 +139,6 @@ export function LandingView({ onNavigate }: LandingViewProps) {
             transition={{ duration: 0.7, delay: 0.28, ease: SILKY_EASE }}
             className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-[12.5px] font-medium text-[#64748B]"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-              Zero AI calls
-            </span>
             <span className="inline-flex items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 text-blue-600" />
               Secrets never restored
@@ -222,7 +217,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-                  Local restore-and-copy panel
+                  Local restore and copy panel
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
@@ -266,18 +261,18 @@ export function LandingView({ onNavigate }: LandingViewProps) {
                 DataVeil for Developers
               </h3>
               <p className="mt-2 text-[14px] leading-[1.6] text-[#526077]">
-                An OpenAI-compatible API gateway and TypeScript SDK for SaaS apps, chatbots, and
+                An OpenAI compatible API gateway and TypeScript SDK for SaaS apps, chatbots, and
                 AI agents.
               </p>
 
               <ul className="mt-5 space-y-2 text-[13.5px] text-[#334155]">
                 <li className="flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-                  Request-scoped isolation and API auth
+                  Request scoped isolation and API auth
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-                  High-severity webhook alerts
+                  High severity webhook alerts
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
@@ -327,7 +322,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
                 No AI inference. Just deterministic rules.
               </h2>
               <p className="max-w-xl text-[14.5px] leading-[1.6] text-[#526077]">
-                Scanning, masking, restoration, and policy checks run in plain code—keeping latency
+                Scanning, masking, restoration, and policy checks run in plain code, keeping latency
                 low and AI credit usage at zero.
               </p>
             </div>
