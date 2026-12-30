@@ -8,7 +8,7 @@ import {
 } from 'framer-motion';
 import { ArrowRight, Code2, Lock } from 'lucide-react';
 
-type NavTab = 'home' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
+type NavTab = 'home' | 'personal' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
 
 interface LandingViewProps {
   onNavigate: (tab: NavTab) => void;
@@ -114,10 +114,10 @@ export function LandingView({ onNavigate }: LandingViewProps) {
               whileHover={{ y: -2 }}
               whileTap={{ scale: 0.97 }}
               transition={HOVER_SPRING}
-              onClick={() => onNavigate('playground')}
+              onClick={() => onNavigate('personal')}
               className="btn-primary-saas inline-flex items-center gap-2 rounded-xl px-5 py-3 text-[13.5px] font-medium"
             >
-              Open Playground
+              Open Personal
               <ArrowRight className="h-3.5 w-3.5" />
             </motion.button>
             <motion.button
@@ -228,10 +228,10 @@ export function LandingView({ onNavigate }: LandingViewProps) {
               <div className="mt-6 pt-1">
                 <button
                   type="button"
-                  onClick={() => onNavigate('playground')}
+                  onClick={() => onNavigate('personal')}
                   className="group/link inline-flex items-center gap-1.5 text-[13.5px] font-medium text-blue-600 transition-colors hover:text-blue-800"
                 >
-                  Try in Playground
+                  Open Personal
                   <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover/link:translate-x-1" />
                 </button>
               </div>

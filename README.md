@@ -6,6 +6,60 @@
 
 ---
 
+## Two products, one engine
+
+| | **Precloak Personal** | **Precloak for Developers** |
+| --- | --- | --- |
+| Who | Anyone pasting text into ChatGPT, Claude, or Gemini | Teams shipping LLM features |
+| Shape | In-browser workspace (`Personal` tab) | OpenAI-compatible HTTP gateway + SDK |
+| Runs where | Entirely in the browser tab — no network calls, no backend | Express server you deploy |
+| Data path | Your text never leaves the device | Sanitized prompts only reach your provider |
+| Highlights | Token / surrogate / blackout styles, private vault, emergency blocklist | Scoped API keys, request-scoped tokens, webhooks, redacted analytics |
+
+Both products call the **same detection engine** (`src/lib/precloak/detector.ts` + `patterns.ts`), so a pattern added for one is automatically available to the other.
+
+---
+
+
+## Precloak Personal
+
+Personal is a client-side workspace for the everyday case: you are about to paste something into a chat window and it contains an email, a phone number, a customer's name, or a live API key.
+
+Open the **Personal** tab. Nothing it does is sent to a server — the tab performs detection, replacement, storage, and restoration in JavaScript, so there is no Personal endpoint to call and no Personal data to breach.
+
+### The two-step loop
+
+1. **Shield** — paste your text on the left and read the masked version on the right. Copy the masked text into ChatGPT or Claude.
+2. **Restore** — paste the model's reply back in. Precloak swaps your real values into the reply, for the categories you allow.
+
+Saving a session stores the placeholder → value map, which is what makes step 2 possible.
+
+### Replacement styles
+
+| Style | Example | Use when |
+| --- | --- | --- |
+| **Token** | `[PC_EMAIL_1_9F3A2B]` | You want to see exactly what was removed |
+| **Surrogate** | `ava.chen@example.com` | The model needs natural text to be useful (stand-ins use only reserved example domains and 555 numbers) |
+| **Redact** | `[██████████ EMAIL#1]` | Screenshots and screen shares |
+
+Secrets (`api_key`, `stripe_key`, `github_token`, `aws_access_key`, `slack_token`, `private_key`, `password`, `bearer_token`) are **always** masked as tokens regardless of style — a realistic-looking fake credential is still a credential worth not modelling — and are **never** restorable.
+
+### Your own terms and emergency blocking
+
+- **Names / identifiers / phrases** — case-insensitive whole-word literal matching, compiled through the same `validateCustomRegex` guard the gateway uses.
+- **Emergency blocklist** — a hard stop rather than a mask: if the text contains a blocked phrase, copying is refused and the phrase is named. Useful for NDA'd project names or anything under legal hold.
+
+### Vault modes
+
+| Mode | Stored | Trade-off |
+| --- | --- | --- |
+| Session only (default) | React memory | Restore stops working when the tab closes; protected values never touch disk |
+| This device | `localStorage` | Survives reloads; readable by anyone with access to this browser profile |
+
+Personal never writes to `localStorage` when the browser refuses it (sandboxed iframes, locked-down profiles) — it falls back to memory and says so in the Vault tab. Switching back to session mode deletes what was on disk.
+
+---
+
 ## How the request pipeline works
 
 ```text
@@ -70,6 +124,20 @@ See `.env.example` for the complete list:
 
 ### `GET /api/health`
 Reports gateway availability, active mode (`mock` or `upstream`), whether authentication is required, and streaming support status.
+
+### Authentication & API keys
+
+`/api/v1/*` enforces authentication as soon as **either** a key has been issued through the dashboard **or** `PRECLOAK_API_KEY` is set. Credentials are accepted as `Authorization: Bearer <key>` or `x-api-key: <key>`.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/keys` | List issued keys (prefix, scopes, usage). Never returns secrets or digests. |
+| `POST /api/keys` | Issue a key. Body: `{ "name": "ci", "scopes": ["scan","chat"] }`. The secret is returned **once**. |
+| `DELETE /api/keys/:id` | Revoke immediately. |
+
+Key material (`pc_live_…`) is generated from 16 CSPRNG bytes, stored only as a SHA-256 digest, and compared in constant time. Each key carries a scope allowlist (`scan`, `chat`) and per-key usage counters, both surfaced in the dashboard.
+
+With no active keys and no `PRECLOAK_API_KEY`, the gateway runs open for local development and reports `auth_required: false` from `/api/health`.
 
 ### `POST /api/v1/scan`
 Dry-run scan that never contacts an AI provider and never returns original detected values.
@@ -167,7 +235,7 @@ const scan = await cloak.scan('My email is john@example.com');
 
 ## Automated tests
 
-Run the full Vitest test suite (unit + HTTP gateway + mock provider + auth + SSRF + SDK):
+Run the full Vitest suite — engine, HTTP gateway, mock provider, auth, SSRF, SDK, Personal masking/restore, and API-key lifecycle:
 
 ```bash
 npm test
@@ -182,6 +250,8 @@ npm test
 - **Non-streaming only:** `stream=true` is explicitly rejected in this MVP.
 - **In-memory state:** Custom rules and safe activity logs reset on server restart (no database in MVP).
 - **Gateway boundary:** Only requests routed through Precloak receive protection.
+- **Personal is per-tab:** it protects what you paste into it. It is not a browser extension yet, so it cannot intercept a chat box automatically.
+- **Surrogates are stand-ins, not anonymisation:** a model may still infer facts from surrounding context, and restoration is only as trustworthy as the place you paste the result.
 - Always test custom rules and integrations before using in production.
 
 ---

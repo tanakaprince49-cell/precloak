@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
+  API_KEY_SCOPES,
   CATEGORY_CATALOG,
   SECRET_CATEGORIES,
+  apiKeyCreateSchema,
+  apiKeyStore,
   buildAlertPayload,
   buildUpstreamCompletionsUrl,
   chatCompletionRequestSchema,
@@ -24,6 +27,7 @@ import {
   webhookCreateSchema,
   webhookManager,
   webhookUpdateSchema,
+  type ApiKeyScope,
   type ChatCompletionResponse,
   type DetectionCategory,
   type PublicGatewayConfig,
@@ -153,25 +157,60 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
   });
 
   // Optional API-key auth middleware for /api/v1/* endpoints
-  const requireGatewayAuth = (req: Request, res: Response, next: NextFunction) => {
-    const cfg = readRuntimeConfig(options);
-    if (!cfg.apiKey) {
+  /**
+   * Authentication for /api/v1/* endpoints.
+   *
+   * Two credential sources are accepted:
+   *  - the operator env key (PRECLOAK_API_KEY), checked in constant time, and
+   *  - any active key issued through the dashboard, checked by SHA-256 digest.
+   *
+   * Auth is enforced as soon as either source exists, so issuing a key can
+   * never silently leave the gateway open.
+   */
+  const authRequired = () => Boolean(readRuntimeConfig(options).apiKey) || apiKeyStore.activeCount() > 0;
+
+  const requireGatewayAuth =
+    (scope: ApiKeyScope) => (req: Request, res: Response, next: NextFunction) => {
+      const cfg = readRuntimeConfig(options);
+      const enforced = Boolean(cfg.apiKey) || apiKeyStore.activeCount() > 0;
+
+      if (!enforced) {
+        next();
+        return;
+      }
+
+      const provided = extractBearerOrApiKey(req);
+      if (!provided) {
+        res.status(401).json({
+          error: {
+            message: 'Missing API key. Send Authorization: Bearer <key> or x-api-key: <key>.',
+            type: 'authentication_error',
+            code: 'unauthorized',
+          },
+        });
+        return;
+      }
+
+      if (cfg.apiKey && timingSafeEqualToken(provided, cfg.apiKey)) {
+        next();
+        return;
+      }
+
+      const issued = apiKeyStore.authenticate(provided, scope);
+      if (!issued) {
+        res.status(401).json({
+          error: {
+            message: `Invalid, revoked, or out-of-scope API key for the "${scope}" endpoint.`,
+            type: 'authentication_error',
+            code: 'unauthorized',
+          },
+        });
+        return;
+      }
+
+      apiKeyStore.touch(issued);
       next();
-      return;
-    }
-    const provided = extractBearerOrApiKey(req);
-    if (!provided || !timingSafeEqualToken(provided, cfg.apiKey)) {
-      res.status(401).json({
-        error: {
-          message: 'Invalid or missing Precloak API key.',
-          type: 'authentication_error',
-          code: 'unauthorized',
-        },
-      });
-      return;
-    }
-    next();
-  };
+    };
 
   // --- Health & Non-Secret Runtime Config ---
 
@@ -181,7 +220,8 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       status: 'ok',
       service: 'precloak-gateway',
       mode: cfg.mockMode ? 'mock' : 'upstream',
-      auth_required: Boolean(cfg.apiKey),
+      auth_required: authRequired(),
+      issued_keys: apiKeyStore.activeCount(),
       streaming_supported: false,
       restore_categories: cfg.restoreCategories,
       timestamp: new Date().toISOString(),
@@ -193,7 +233,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
     const payload: PublicGatewayConfig = {
       mockMode: cfg.mockMode,
       upstreamConfigured: Boolean(cfg.upstreamBaseUrl),
-      authRequired: Boolean(cfg.apiKey),
+      authRequired: authRequired(),
       restoreCategories: cfg.restoreCategories,
       streamingSupported: false,
       maxBodyBytes: MAX_BODY_BYTES,
@@ -210,7 +250,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
    * Dry-run endpoint that detects and masks sensitive values without contacting
    * any AI provider. Never returns original detected values.
    */
-  app.post('/api/v1/scan', requireGatewayAuth, (req, res) => {
+  app.post('/api/v1/scan', requireGatewayAuth('scan'), (req, res) => {
     const startNs = process.hrtime.bigint();
     const requestId = makeRequestId();
 
@@ -286,7 +326,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
    * Mock Provider or a validated operator-configured upstream provider, and
    * restores strictly permitted non-secret placeholders.
    */
-  app.post('/api/v1/chat/completions', requireGatewayAuth, async (req, res) => {
+  app.post('/api/v1/chat/completions', requireGatewayAuth('chat'), async (req, res) => {
     const startNs = process.hrtime.bigint();
     const requestId = makeRequestId();
     const cfg = readRuntimeConfig(options);
@@ -744,6 +784,65 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
   app.delete('/api/activity/demo', (_req, res) => {
     gatewayStore.clearDemoEvents();
     res.json({ cleared: true, stats: gatewayStore.getStats() });
+  });
+
+  // --- Developer API Keys (control plane) ---
+
+  app.get('/api/keys', (_req, res) => {
+    res.json({
+      keys: apiKeyStore.list(),
+      authRequired: authRequired(),
+      maxKeys: 20,
+      scopes: API_KEY_SCOPES,
+      enforceHint:
+        apiKeyStore.activeCount() > 0
+          ? 'Auth is enforced while at least one key is active.'
+          : 'No keys active. /api/v1/* is open until you issue a key or set PRECLOAK_API_KEY.',
+    });
+  });
+
+  app.post('/api/keys', (req, res) => {
+    const parsed = apiKeyCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid API key request.',
+          type: 'invalid_request_error',
+          code: 'validation_error',
+        },
+      });
+      return;
+    }
+
+    const issued = apiKeyStore.issue(parsed.data.name, parsed.data.scopes);
+    if (!issued.ok) {
+      res.status(409).json({
+        error: { message: issued.error, type: 'invalid_request_error', code: 'key_limit_reached' },
+      });
+      return;
+    }
+
+    res.status(201).json({
+      key: issued.value.key,
+      // Returned exactly once. Precloak stores only a SHA-256 digest.
+      secret: issued.value.secret,
+      authRequired: authRequired(),
+    });
+  });
+
+  app.delete('/api/keys/:id', (req, res) => {
+    const revoked = apiKeyStore.revoke(req.params.id);
+    if (!revoked) {
+      res.status(404).json({
+        error: {
+          message: 'Key not found or already revoked.',
+          type: 'invalid_request_error',
+          code: 'not_found',
+        },
+      });
+      return;
+    }
+    res.json({ revoked: true, keys: apiKeyStore.list(), authRequired: authRequired() });
   });
 
   // --- High-Severity Webhook Alerting ---

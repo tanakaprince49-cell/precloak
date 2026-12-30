@@ -5,6 +5,7 @@ import {
   BellRing,
   Code2,
   Download,
+  Fingerprint,
   Home,
   KeyRound,
   LayoutDashboard,
@@ -19,6 +20,7 @@ import { AlertsView } from './components/AlertsView.tsx';
 import { ApiDocsView } from './components/ApiDocsView.tsx';
 import { ExportReportModal } from './components/ExportReportModal.tsx';
 import { LandingView } from './components/LandingView.tsx';
+import { PersonalView } from './components/personal/PersonalView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
 import { PlaygroundView } from './components/PlaygroundView.tsx';
 import { RulesView } from './components/RulesView.tsx';
@@ -31,13 +33,15 @@ import type {
   PublicGatewayConfig,
 } from './lib/precloak/types.ts';
 import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/precloak/webhooks.ts';
+import { usePersonal } from './lib/personal/usePersonal.ts';
 
-type NavTab = 'home' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
+type NavTab = 'home' | 'personal' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
 
 const FROSTED_VEIL_LOGO = '/favicon.png';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'personal', label: 'Personal', icon: Fingerprint },
   { id: 'playground', label: 'Playground', icon: Terminal },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'rules', label: 'Rules', icon: SlidersHorizontal },
@@ -48,6 +52,8 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  // Mounted at the shell so a Personal vault survives tab navigation.
+  const personal = usePersonal();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [config, setConfig] = useState<PublicGatewayConfig | null>(null);
@@ -286,7 +292,7 @@ export default function App() {
             {/* Clean Text Navigation with Sliding Underline */}
             <nav
               aria-label="Primary navigation"
-              className="hidden lg:flex h-full items-center gap-1"
+              className="hidden xl:flex h-full items-center gap-1"
             >
               {NAV_ITEMS.map((item) => {
                 const active = activeTab === item.id;
@@ -295,7 +301,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => selectTab(item.id)}
-                    className={`relative flex h-full items-center whitespace-nowrap shrink-0 px-3 text-[13.5px] font-medium transition-colors ${
+                    className={`relative flex h-full items-center whitespace-nowrap shrink-0 px-2.5 text-[13px] font-medium transition-colors ${
                       active ? 'text-[#0A1120]' : 'text-[#526077] hover:text-[#0A1120]'
                     }`}
                   >
@@ -363,7 +369,7 @@ export default function App() {
                 type="button"
                 aria-label="Open menu"
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                className="btn-secondary-saas inline-flex h-9 w-9 items-center justify-center rounded-xl lg:hidden"
+                className="btn-secondary-saas inline-flex h-9 w-9 items-center justify-center rounded-xl xl:hidden"
               >
                 {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
               </button>
@@ -378,7 +384,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -8, scale: 0.98 }}
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="lg-surface-elevated mx-auto mt-2 grid max-w-[1260px] grid-cols-2 gap-1.5 rounded-2xl p-2 sm:grid-cols-3 lg:hidden"
+                className="lg-surface-elevated mx-auto mt-2 grid max-w-[1260px] grid-cols-2 gap-1.5 rounded-2xl p-2 sm:grid-cols-3 xl:hidden"
               >
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
@@ -415,6 +421,9 @@ export default function App() {
               transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             >
               {activeTab === 'home' && <LandingView onNavigate={selectTab} />}
+              {activeTab === 'personal' && (
+                <PersonalView personal={personal} onNavigateDeveloper={() => selectTab('api')} />
+              )}
               {activeTab === 'playground' && (
                 <PlaygroundView
                   config={config}
@@ -442,7 +451,13 @@ export default function App() {
                   onRefresh={loadAll}
                 />
               )}
-              {activeTab === 'api' && <ApiDocsView config={config} />}
+              {activeTab === 'api' && (
+                <ApiDocsView
+                  config={config}
+                  sessionApiKey={sessionApiKey}
+                  onKeyCreated={(secret) => setSessionApiKey(secret)}
+                />
+              )}
               {activeTab === 'activity' && (
                 <ActivityView
                   events={events}

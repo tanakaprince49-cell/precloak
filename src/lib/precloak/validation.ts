@@ -103,3 +103,8 @@ export const webhookCreateSchema = z.object({
 
 export const webhookUpdateSchema = webhookCreateSchema.partial();
 
+
+export const apiKeyCreateSchema = z.object({
+  name: z.string().trim().min(1, 'Key name is required.').max(80),
+  scopes: z.array(z.enum(['scan', 'chat'])).max(2).optional(),
+});

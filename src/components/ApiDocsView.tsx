@@ -1,23 +1,27 @@
 import { useState } from 'react';
 import { Check, Copy, Lock } from 'lucide-react';
+import { ApiKeysPanel } from './ApiKeysPanel.tsx';
 import type { PublicGatewayConfig } from '../lib/precloak/types.ts';
 
 interface ApiDocsViewProps {
   config: PublicGatewayConfig | null;
+  sessionApiKey: string;
+  onKeyCreated: (secret: string) => void;
 }
 
-export function ApiDocsView({ config }: ApiDocsViewProps) {
+export function ApiDocsView({ config, sessionApiKey, onKeyCreated }: ApiDocsViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+  const shownKey = sessionApiKey || 'YOUR_PRECLOAK_API_KEY';
 
   const curlScan = `curl -X POST ${origin}/api/v1/scan \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer YOUR_PRECLOAK_API_KEY" \\
+  -H "Authorization: Bearer ${shownKey}" \\
   -d '{"text": "<your input text>"}'`;
 
   const curlChat = `curl -X POST ${origin}/api/v1/chat/completions \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer YOUR_PRECLOAK_API_KEY" \\
+  -H "Authorization: Bearer ${shownKey}" \\
   -d '{
     "model": "precloak-mock-1",
     "messages": [{"role": "user", "content": "<your message>"}]
@@ -44,6 +48,39 @@ PRECLOAK_API_KEY=
 PRECLOAK_RESTORE_CATEGORIES=
 PRECLOAK_ALERT_WEBHOOK_URL=
 PRECLOAK_ALERT_WEBHOOK_SECRET=`;
+
+  const nodeSnippet = `// Any OpenAI-compatible client works - just move the baseURL.
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${origin}/api/v1",
+  apiKey: process.env.PRECLOAK_API_KEY,
+});
+
+const res = await client.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: userMessage }],
+  precloak: { restore_categories: ["email", "phone"] },
+});
+
+console.log(res.precloak?.masked_count, res.precloak?.categories_detected);`;
+
+  const pythonSnippet = `# Same request, no SDK required.
+import os, requests
+
+res = requests.post(
+    "${origin}/api/v1/chat/completions",
+    headers={"Authorization": f"Bearer {os.environ['PRECLOAK_API_KEY']}"},
+    json={
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": user_message}],
+        "precloak": {"restore_categories": ["email"]},
+    },
+    timeout=30,
+)
+
+body = res.json()
+print(body["precloak"]["masked_count"], body["choices"][0]["message"]["content"])`;
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -105,6 +142,8 @@ PRECLOAK_ALERT_WEBHOOK_SECRET=`;
         </span>
       </div>
 
+      <ApiKeysPanel currentKey={sessionApiKey} onKeyCreated={onKeyCreated} />
+
       <section className="lg-surface rounded-3xl overflow-hidden">
         <div className="border-b lg-hairline px-6 py-4">
           <h2 className="font-display text-base font-semibold text-[#0B1528]">Endpoints</h2>
@@ -139,6 +178,11 @@ PRECLOAK_ALERT_WEBHOOK_SECRET=`;
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         {renderCodeBlock('sdk-ts', 'TypeScript SDK (sdk/precloak.ts)', sdkSnippet)}
         {renderCodeBlock('env-vars', 'Environment variables (.env)', envBlock)}
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {renderCodeBlock('node-openai', 'Node - official OpenAI SDK', nodeSnippet)}
+        {renderCodeBlock('python-requests', 'Python - requests', pythonSnippet)}
       </div>
     </div>
   );
