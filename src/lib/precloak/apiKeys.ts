@@ -49,6 +49,8 @@ export interface ApiKeyRecord {
   scopes: ApiKeyScope[];
   environment: KeyEnvironment;
   policy: KeyPolicy;
+  /** Owning customer account, when the key was issued from the portal. */
+  accountId?: string;
 }
 
 /** Dashboard-safe view. Never includes the digest or the raw secret. */
@@ -64,6 +66,7 @@ export interface PublicApiKey {
   scopes: ApiKeyScope[];
   environment: KeyEnvironment;
   policy: KeyPolicy;
+  accountId?: string;
 }
 
 export interface IssuedApiKey {
@@ -74,6 +77,7 @@ export interface IssuedApiKey {
 export interface IssueOptions {
   environment?: KeyEnvironment;
   policy?: KeyPolicy;
+  accountId?: string;
 }
 
 const MAX_KEYS = 20;
@@ -94,6 +98,7 @@ function toPublic(record: ApiKeyRecord): PublicApiKey {
     status: record.revokedAt !== null ? 'revoked' : 'active',
     scopes: [...record.scopes],
     environment: record.environment,
+    ...(record.accountId ? { accountId: record.accountId } : {}),
     policy: {
       ...(record.policy.enabledCategories ? { enabledCategories: { ...record.policy.enabledCategories } } : {}),
       ...(record.policy.restoreCategories ? { restoreCategories: [...record.policy.restoreCategories] } : {}),
@@ -130,6 +135,7 @@ export class ApiKeyStore {
       scopes: scopes.length > 0 ? [...scopes] : [...API_KEY_SCOPES],
       environment,
       policy: {},
+      ...(options.accountId ? { accountId: options.accountId } : {}),
     };
 
     if (options.policy) {
@@ -167,6 +173,30 @@ export class ApiKeyStore {
         new Set(policy.restoreCategories.filter((category) => Boolean(category) && !isSecretCategory(category)))
       );
     }
+  }
+
+  /** Keys owned by one account, newest first. */
+  listForAccount(accountId: string): PublicApiKey[] {
+    return this.keys.filter((key) => key.accountId === accountId).map(toPublic);
+  }
+
+  /** Binds an issued key to an account so its traffic can be billed. */
+  assignAccount(id: string, accountId: string): boolean {
+    const record = this.keys.find((key) => key.id === id);
+    if (!record) return false;
+    record.accountId = accountId;
+    return true;
+  }
+
+  /** An account's own active-key count, used to enforce per-account limits. */
+  activeCountForAccount(accountId: string): number {
+    return this.keys.filter((key) => key.accountId === accountId && key.revokedAt === null).length;
+  }
+
+  /** True when the key exists and belongs to the given account. */
+  ownedBy(id: string, accountId: string): boolean {
+    const record = this.keys.find((key) => key.id === id);
+    return Boolean(record && record.accountId === accountId);
   }
 
   revoke(id: string): boolean {

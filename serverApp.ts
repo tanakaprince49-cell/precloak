@@ -48,8 +48,24 @@ import {
   type RestorationPolicy,
   type SecretCategory,
 } from './src/lib/precloak/index.ts';
+import { registerAccountRoutes } from './src/lib/account/routes.ts';
+import { chargeRequest } from './src/lib/account/meter.ts';
 
 type RequestWithKey = Request & { precloakKey?: ApiKeyRecord };
+
+/** Response for an account that has run out of credits. */
+function respondOutOfCredits(res: Response, requestId: string, remaining: number, cost: number): void {
+  res.setHeader('X-Precloak-Request-Id', requestId);
+  res.setHeader('X-Precloak-Credits-Remaining', String(remaining));
+  res.status(402).json({
+    error: {
+      message: `Not enough credits: this request needs ${cost}, your balance is ${remaining}. Top up in the dashboard to continue.`,
+      type: 'insufficient_credits',
+      code: 'insufficient_credits',
+    },
+    precloak: { request_id: requestId, credits_remaining: remaining, credits_required: cost },
+  });
+}
 
 /**
  * Merges a key's policy on top of the operator policy.
@@ -92,6 +108,7 @@ interface StreamCompletionArgs {
   sanitizedRequest: ChatCompletionRequest;
   maskResult: MaskResult;
   restorationPolicy: RestorationPolicy;
+  creditsRemaining?: number;
 }
 
 /**
@@ -113,6 +130,7 @@ async function streamChatCompletion({
   sanitizedRequest,
   maskResult,
   restorationPolicy,
+  creditsRemaining,
 }: StreamCompletionArgs): Promise<void> {
   const model = requestBody.model;
   const completionId = `chatcmpl-pc_${requestId.replace(/^pc_/, '')}`;
@@ -193,6 +211,9 @@ async function streamChatCompletion({
     'X-Precloak-Masked-Count': String(maskResult.maskedCount),
     'X-Precloak-Mode': cfg.mockMode ? 'mock' : 'upstream',
     'X-Precloak-Streaming': 'true',
+    ...(typeof creditsRemaining === 'number'
+      ? { 'X-Precloak-Credits-Remaining': String(creditsRemaining) }
+      : {}),
   });
 
   // OpenAI's first frame carries the role, so clients can render immediately.
@@ -468,6 +489,9 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       next();
     };
 
+  // --- Customer accounts: signup, sessions, portal ---
+  registerAccountRoutes(app);
+
   // --- Health & Non-Secret Runtime Config ---
 
   app.get('/api/health', (_req, res) => {
@@ -529,6 +553,18 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
     const key = (req as RequestWithKey).precloakKey;
     const policy = policyForKey(gatewayStore.getPolicy(), key);
     const maskResult = maskSensitiveData(parsed.data.text, policy);
+
+    // Bill the owning account, if this key belongs to one.
+    const charge = chargeRequest(req, {
+      endpoint: 'scan',
+      maskedCount: maskResult.maskedCount,
+      categories: maskResult.categories,
+    });
+    if (!charge.ok) {
+      respondOutOfCredits(res, requestId, charge.remaining, charge.cost);
+      return;
+    }
+
     const duration = elapsedMs(startNs);
 
     // Record safe metadata only (no raw text or matched values)
@@ -559,6 +595,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
     res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
     res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
     res.setHeader('X-Precloak-Mode', 'scan');
+    if (charge.metered) res.setHeader('X-Precloak-Credits-Remaining', String(charge.remaining));
 
     res.json({
       request_id: requestId,
@@ -573,6 +610,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
         occurrences: d.occurrences,
       })),
       processing_time_ms: duration,
+      ...(charge.metered ? { credits_charged: charge.cost, credits_remaining: charge.remaining } : {}),
     });
   });
 
@@ -633,6 +671,17 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       allowSecretRestoration: false, // Hard invariant: never restore secrets automatically
     };
 
+    // Bill the owning account before any provider work happens.
+    const charge = chargeRequest(req, {
+      endpoint: requestBody.stream === true ? 'stream' : 'chat',
+      maskedCount: maskResult.maskedCount,
+      categories: maskResult.categories,
+    });
+    if (!charge.ok) {
+      respondOutOfCredits(res, requestId, charge.remaining, charge.cost);
+      return;
+    }
+
     if (requestBody.stream === true) {
       await streamChatCompletion({
         req,
@@ -644,6 +693,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
         sanitizedRequest,
         maskResult,
         restorationPolicy,
+        creditsRemaining: charge.metered ? charge.remaining : undefined,
       });
       return;
     }
@@ -787,6 +837,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
       res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
       res.setHeader('X-Precloak-Mode', cfg.mockMode ? 'mock' : 'upstream');
+      if (charge.metered) res.setHeader('X-Precloak-Credits-Remaining', String(charge.remaining));
 
       res.json({
         ...restoredResponse,
@@ -799,6 +850,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
           categories_detected: maskResult.categories,
           restored_categories: restoreStats.restoredCategories,
           processing_time_ms: duration,
+          ...(charge.metered ? { credits_charged: charge.cost, credits_remaining: charge.remaining } : {}),
           ...(cfg.mockMode
             ? {
                 mock_provider_received: mockReceivedPreview,

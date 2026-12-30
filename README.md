@@ -98,6 +98,50 @@ browser flow as well.
 
 ---
 
+## Customer accounts, credits and the dashboard
+
+The developer pack is not a "here's a key, good luck" flow. Clicking **Get API key**, the developer
+pack CTA, or the **Dashboard** tab while signed out lands on the account gate; creating an account
+issues 2,500 starter credits and opens the portal.
+
+![Account gate](docs/screenshots/portal-gate.png)
+
+**One credit per replaced value, minimum one credit per request.** A clean request still costs a
+credit, so a prompt stuffed with secrets can never be underwritten. Credits are metered before the
+provider is called: if the balance cannot cover the request the gateway returns `402
+insufficient_credits` and nothing is charged, nothing is logged, and no provider request is made.
+
+![Dashboard](docs/screenshots/portal-dashboard.png)
+
+| Tab | What you get |
+|---|---|
+| **Dashboard** | Credits left with a low-balance warning, requests and masked values in range, 7/14/30-day usage chart, recent requests |
+| **API keys** | Create live/test keys (secret shown once, stored as a SHA-256 digest), revoke, per-key call counts |
+| **Logs** | Endpoint, masked count, credits, categories, status and key prefix — metadata only, never prompts or values |
+| **Billing** | Balance and the Starter / Growth / Scale credit packs |
+| **Settings** | Workspace name and the low-credit alert threshold |
+| **Support** | API docs, connector guide, support contact |
+
+Every response also reports what it cost: `credits_charged`, `credits_remaining`, and an
+`X-Precloak-Credits-Remaining` header, so a client can warn its own users before they hit `402`.
+
+```bash
+curl -s localhost:3000/api/auth/signup -H 'content-type: application/json' \
+  -d '{"email":"you@company.com","name":"You","password":"correct-horse-battery"}' -c cookies.txt
+
+curl -s localhost:3000/api/account/keys -b cookies.txt \
+  -H 'content-type: application/json' -d '{"name":"production","environment":"live"}'
+```
+
+Sessions live in an httpOnly, SameSite=Lax cookie (30 days); passwords are scrypt-hashed with a
+per-account salt and compared in constant time; sign-in is throttled after repeated failures and
+sign-up is capped per IP. Account state is in-memory by design for this build — run one container per
+environment (see *Production build & deployment*) so balances stay consistent.
+
+![API keys](docs/screenshots/portal-keys.png)
+
+---
+
 ## How the request pipeline works
 
 ```text

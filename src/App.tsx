@@ -6,6 +6,7 @@ import {
   Code2,
   Download,
   Fingerprint,
+  Gauge,
   Home,
   KeyRound,
   LayoutDashboard,
@@ -15,6 +16,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { AccountPortal } from './components/account/AccountPortal.tsx';
+import { AuthView } from './components/account/AuthView.tsx';
 import { ActivityView } from './components/ActivityView.tsx';
 import { AlertsView } from './components/AlertsView.tsx';
 import { ApiDocsView } from './components/ApiDocsView.tsx';
@@ -33,15 +36,26 @@ import type {
   PublicGatewayConfig,
 } from './lib/precloak/types.ts';
 import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/precloak/webhooks.ts';
+import { useAccount } from './lib/account/useAccount.ts';
 import { usePersonal } from './lib/personal/usePersonal.ts';
 
-type NavTab = 'home' | 'personal' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
+type NavTab =
+  | 'home'
+  | 'personal'
+  | 'dashboard'
+  | 'playground'
+  | 'overview'
+  | 'rules'
+  | 'alerts'
+  | 'api'
+  | 'activity';
 
 const FROSTED_VEIL_LOGO = '/favicon.png';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'personal', label: 'Personal', icon: Fingerprint },
+  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
   { id: 'playground', label: 'Playground', icon: Terminal },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'rules', label: 'Rules', icon: SlidersHorizontal },
@@ -54,6 +68,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   // Mounted at the shell so a Personal vault survives tab navigation.
   const personal = usePersonal();
+  const account = useAccount();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [config, setConfig] = useState<PublicGatewayConfig | null>(null);
@@ -133,11 +148,18 @@ export default function App() {
     void loadAll();
   }, [loadAll]);
 
+  // Tabs that require a signed-in account. The landing CTAs for the developer
+  // pack and API setup both route to 'api', so a visitor hits signup first.
+  const ACCOUNT_TABS: NavTab[] = ['dashboard', 'api'];
+
   const selectTab = (tab: NavTab) => {
     setActiveTab(tab);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const signedIn = Boolean(account.account);
+  const needsAuth = ACCOUNT_TABS.includes(activeTab) && !signedIn;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -320,6 +342,32 @@ export default function App() {
 
             {/* Right Actions */}
             <div className="flex items-center gap-2 shrink-0">
+              {signedIn ? (
+                <button
+                  type="button"
+                  onClick={() => selectTab('dashboard')}
+                  className="btn-secondary-saas inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
+                  title="Open your dashboard"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-sky-500 text-[10px] font-bold text-white">
+                    {(account.account?.name ?? 'A').slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="hidden max-w-[110px] truncate sm:inline">{account.account?.name}</span>
+                  <span className="hidden rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-blue-700 md:inline">
+                    {(account.account?.credits ?? 0).toLocaleString('en-US')}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => selectTab('dashboard')}
+                  className="btn-primary-saas inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>Get API key</span>
+                </button>
+              )}
+
               {config?.authRequired && (
                 <div className="relative">
                   <button
@@ -451,7 +499,32 @@ export default function App() {
                   onRefresh={loadAll}
                 />
               )}
-              {activeTab === 'api' && (
+              {needsAuth && (
+                <AuthView
+                  account={account}
+                  intent={
+                    activeTab === 'dashboard'
+                      ? 'Create your account to open the developer dashboard'
+                      : 'Create your account to get an API key and API setup'
+                  }
+                  onSignedIn={() => {
+                    if (activeTab === 'api') selectTab('dashboard');
+                  }}
+                />
+              )}
+
+              {activeTab === 'dashboard' && signedIn && (
+                <AccountPortal
+                  account={account}
+                  onSignOut={() => {
+                    void account.logout();
+                    selectTab('home');
+                  }}
+                  onOpenDocs={() => selectTab('api')}
+                />
+              )}
+
+              {activeTab === 'api' && signedIn && (
                 <ApiDocsView
                   config={config}
                   sessionApiKey={sessionApiKey}
