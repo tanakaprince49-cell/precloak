@@ -105,7 +105,20 @@ export const webhookCreateSchema = z.object({
 export const webhookUpdateSchema = webhookCreateSchema.partial();
 
 
+export const keyEnvironmentSchema = z.enum(['test', 'live']);
+
+export const keyPolicySchema = z.object({
+  enabledCategories: z.partialRecord(detectionCategorySchema, z.boolean()).optional(),
+  restoreCategories: z.array(detectionCategorySchema).max(20).optional(),
+});
+
 export const apiKeyCreateSchema = z.object({
   name: z.string().trim().min(1, 'Key name is required.').max(80),
   scopes: z.array(z.enum(['scan', 'chat'])).max(2).optional(),
+  environment: keyEnvironmentSchema.optional(),
+  policy: keyPolicySchema.optional(),
+});
+
+export const apiKeyPolicySchema = z.object({
+  policy: keyPolicySchema,
 });

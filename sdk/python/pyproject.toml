@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "precloak"
+version = "1.0.0"
+description = "Mask secrets and personal data before it reaches an AI provider, and restore placeholders on the way back."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["privacy", "pii", "llm", "openai", "redaction", "secrets"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "License :: OSI Approved :: MIT License",
+  "Typing :: Typed",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/tanakaprince49-cell/precloak"
+Documentation = "https://github.com/tanakaprince49-cell/precloak/blob/main/sdk/python/README.md"
+
+[tool.setuptools.packages.find]
+include = ["precloak*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

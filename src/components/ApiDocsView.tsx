@@ -82,6 +82,41 @@ res = requests.post(
 body = res.json()
 print(body["precloak"]["masked_count"], body["choices"][0]["message"]["content"])`;
 
+  const streamSnippet = `// Same base URL. Deltas arrive already restored, and a placeholder
+// is never cut in half across two chunks.
+const stream = await fetch("${origin}/api/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: \`Bearer \${process.env.PRECLOAK_API_KEY}\`,
+  },
+  body: JSON.stringify({
+    model: "gpt-4o-mini",
+    stream: true,
+    messages: [{ role: "user", content: userMessage }],
+    precloak: { restore_categories: ["email", "phone"] },
+  }),
+});
+
+for await (const chunk of stream.body!) {
+  process.stdout.write(new TextDecoder().decode(chunk));
+}`;
+
+  const keyPolicySnippet = `# Each key carries its own policy: one deployment, many tenants.
+curl -X PUT ${origin}/api/keys/key_abc123/policy \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "policy": {
+      "enabledCategories": { "phone": false },
+      "restoreCategories": ["email"]
+    }
+  }'
+
+# Issue a staging key instead of a live one:
+curl -X POST ${origin}/api/keys \\
+  -H "Content-Type: application/json" \\
+  -d '{"name":"staging","environment":"test"}'`;
+
   const handleCopy = async (text: string, id: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -152,7 +187,9 @@ print(body["precloak"]["masked_count"], body["choices"][0]["message"]["content"]
           <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
             <span className="font-mono font-semibold text-blue-700">POST /api/v1/chat/completions</span>
             <span className="text-[#526480] md:col-span-2">
-              Non-streaming OpenAI-compatible proxy that masks messages and tool arguments before forwarding.
+              OpenAI-compatible proxy that masks messages and tool arguments before forwarding. Send{' '}
+              <code className="font-mono text-[11px]">stream: true</code> for SSE deltas — restored, never split
+              mid-placeholder.
             </span>
           </div>
           <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
@@ -183,6 +220,11 @@ print(body["precloak"]["masked_count"], body["choices"][0]["message"]["content"]
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         {renderCodeBlock('node-openai', 'Node - official OpenAI SDK', nodeSnippet)}
         {renderCodeBlock('python-requests', 'Python - requests', pythonSnippet)}
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {renderCodeBlock('stream-sse', 'Streaming (SSE)', streamSnippet)}
+        {renderCodeBlock('key-policy', 'Per-key policy & environments', keyPolicySnippet)}
       </div>
     </div>
   );

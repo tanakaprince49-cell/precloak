@@ -208,7 +208,14 @@ export interface ChatCompletionResponse {
   };
 }
 
-export type ActivityStatus = 'mock_proxied' | 'upstream_proxied' | 'scanned' | 'blocked' | 'error';
+export type ActivityStatus =
+  | 'mock_proxied'
+  | 'upstream_proxied'
+  | 'mock_streamed'
+  | 'upstream_streamed'
+  | 'scanned'
+  | 'blocked'
+  | 'error';
 
 /**
  * Safe analytics record stored in memory. Never contains raw text or sensitive values.

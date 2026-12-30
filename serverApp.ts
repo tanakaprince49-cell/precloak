@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   API_KEY_SCOPES,
@@ -9,6 +10,13 @@ import {
   buildAlertPayload,
   buildUpstreamCompletionsUrl,
   chatCompletionRequestSchema,
+  chunkForStreaming,
+  createSseParser,
+  formatSseComment,
+  formatSseData,
+  SSE_HEADERS,
+  StreamRestorer,
+  apiKeyPolicySchema,
   classifySeverity,
   customRuleInputSchema,
   gatewayStore,
@@ -27,16 +35,263 @@ import {
   webhookCreateSchema,
   webhookManager,
   webhookUpdateSchema,
+  type ApiKeyRecord,
+  type KeyPolicy,
   type ApiKeyScope,
+  type ChatCompletionRequest,
   type ChatCompletionResponse,
+  type MaskResult,
+  type ActivityStatus,
   type DetectionCategory,
+  type DetectionPolicyConfig,
   type PublicGatewayConfig,
   type RestorationPolicy,
   type SecretCategory,
 } from './src/lib/precloak/index.ts';
 
+type RequestWithKey = Request & { precloakKey?: ApiKeyRecord };
+
+/**
+ * Merges a key's policy on top of the operator policy.
+ *
+ * The operator policy is the floor and the ceiling for categories: a key may
+ * flip any category it likes, but it can never introduce rules the operator did
+ * not define, and it can never restore a secret.
+ */
+function policyForKey(base: DetectionPolicyConfig, key?: ApiKeyRecord): DetectionPolicyConfig {
+  const overrides = key?.policy?.enabledCategories;
+  if (!overrides) return base;
+
+  const enabledCategories = { ...base.enabledCategories };
+  for (const [category, value] of Object.entries(overrides)) {
+    if (typeof value === 'boolean' && category in enabledCategories) {
+      enabledCategories[category as DetectionCategory] = value;
+    }
+  }
+  return { ...base, enabledCategories };
+}
+
+/** Default restore allowlist for a key: its own, else the operator's. */
+function restoreDefaultsForKey(cfg: { restoreCategories: DetectionCategory[] }, key?: ApiKeyRecord): DetectionCategory[] {
+  const own = key?.policy?.restoreCategories;
+  if (!own || own.length === 0) return cfg.restoreCategories;
+  return own.filter((category) => !isSecretCategory(category));
+}
+
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB strict MVP request limit
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** Shape used by the streaming path; mirrors the non-streaming route's inputs. */
+interface StreamCompletionArgs {
+  req: Request;
+  res: Response;
+  cfg: ReturnType<typeof readRuntimeConfig>;
+  requestId: string;
+  startNs: bigint;
+  requestBody: ChatCompletionRequest;
+  sanitizedRequest: ChatCompletionRequest;
+  maskResult: MaskResult;
+  restorationPolicy: RestorationPolicy;
+}
+
+/**
+ * Streaming (SSE) gateway path.
+ *
+ * Same guarantees as the non-streaming path, plus one problem unique to
+ * streaming: a placeholder can be split across two provider deltas. Provider
+ * text therefore flows through StreamRestorer, which holds back a small tail
+ * until each placeholder is complete, then restores it with the same allowlist
+ * rules. Secrets stay masked exactly as they do without streaming.
+ */
+async function streamChatCompletion({
+  req,
+  res,
+  cfg,
+  requestId,
+  startNs,
+  requestBody,
+  sanitizedRequest,
+  maskResult,
+  restorationPolicy,
+}: StreamCompletionArgs): Promise<void> {
+  const model = requestBody.model;
+  const completionId = `chatcmpl-pc_${requestId.replace(/^pc_/, '')}`;
+  const created = Math.floor(Date.now() / 1000);
+  const restorer = new StreamRestorer(maskResult.mapping, restorationPolicy);
+  const controller = new AbortController();
+  let closed = false;
+
+  const recordEvent = (status: ActivityStatus, httpStatus: number, note?: string) => {
+    gatewayStore.recordEvent({
+      requestId,
+      timestamp: new Date().toISOString(),
+      maskedCount: maskResult.maskedCount,
+      restoredCount: restorer.stats.restoredCount,
+      categories: maskResult.categories,
+      processingTimeMs: elapsedMs(startNs),
+      status,
+      mode: cfg.mockMode ? 'mock' : 'upstream',
+      model,
+      httpStatus,
+      ...(note ? { note } : {}),
+    });
+  };
+
+  const sendChunk = (content: string, finishReason: string | null = null) => {
+    if (closed) return;
+    res.write(
+      formatSseData({
+        id: completionId,
+        object: 'chat.completion.chunk',
+        created,
+        model,
+        choices: [{ index: 0, delta: content ? { content } : {}, finish_reason: finishReason }],
+      })
+    );
+  };
+
+  const sendText = (text: string) => {
+    if (!text) return;
+    sendChunk(text);
+  };
+
+  const finish = () => {
+    if (closed) return;
+    sendChunk('', 'stop');
+    const stats = restorer.stats;
+    // Comments are ignored by every SSE client, so telemetry cannot break one.
+    res.write(
+      formatSseComment(
+        `precloak request=${requestId} masked=${maskResult.maskedCount} restored=${stats.restoredCount} skipped=${stats.skippedCount}`
+      )
+    );
+    res.write('data: [DONE]\n\n');
+    res.end();
+    closed = true;
+  };
+
+  const fail = (message: string, code: string) => {
+    if (closed) return;
+    res.write(formatSseData({ error: { message, type: 'gateway_error', code } }));
+    res.write('data: [DONE]\n\n');
+    res.end();
+    closed = true;
+  };
+
+  // Client hung up: stop reading the provider rather than burning tokens.
+  // Note: we watch the *response* — `req` emits 'close' as soon as the request
+  // body is consumed, which would abort every stream immediately.
+  res.on('close', () => {
+    if (closed || res.writableEnded) return;
+    closed = true;
+    controller.abort();
+  });
+
+  res.writeHead(200, {
+    ...SSE_HEADERS,
+    'X-Precloak-Request-Id': requestId,
+    'X-Precloak-Masked-Count': String(maskResult.maskedCount),
+    'X-Precloak-Mode': cfg.mockMode ? 'mock' : 'upstream',
+    'X-Precloak-Streaming': 'true',
+  });
+
+  // OpenAI's first frame carries the role, so clients can render immediately.
+  sendChunk('');
+
+  try {
+    if (cfg.mockMode) {
+      const mockRun = runMockProvider({ ...sanitizedRequest, precloak: requestBody.precloak });
+      const content =
+        typeof mockRun.response.choices[0]?.message.content === 'string'
+          ? mockRun.response.choices[0].message.content
+          : '';
+
+      // Deliberately cut through placeholders to exercise the re-stitcher.
+      for (const piece of chunkForStreaming(content, 9)) {
+        if (closed) return;
+        sendText(restorer.push(piece));
+        await new Promise((resolve) => setTimeout(resolve, 12));
+      }
+
+      sendText(restorer.flush());
+      recordEvent('mock_streamed', 200);
+      finish();
+      return;
+    }
+
+    const validatedUrl = validateUpstreamBaseUrl(cfg.upstreamBaseUrl);
+    if (!validatedUrl.ok) {
+      recordEvent('blocked', 502, 'Blocked unsafe upstream URL configuration');
+      fail(`Upstream provider configuration rejected: ${validatedUrl.reason}`, 'unsafe_upstream_url');
+      return;
+    }
+
+    const upstreamHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    if (cfg.upstreamApiKey) upstreamHeaders.Authorization = `Bearer ${cfg.upstreamApiKey}`;
+
+    const timeout = setTimeout(() => controller.abort(), cfg.upstreamTimeoutMs);
+    const upstreamRes = await fetch(buildUpstreamCompletionsUrl(validatedUrl.url), {
+      method: 'POST',
+      headers: upstreamHeaders,
+      body: JSON.stringify({ ...sanitizedRequest, stream: true }),
+      signal: controller.signal,
+    });
+
+    if (!upstreamRes.ok || !upstreamRes.body) {
+      clearTimeout(timeout);
+      recordEvent('error', upstreamRes.status, `Upstream returned HTTP ${upstreamRes.status}`);
+      fail(`Upstream provider returned HTTP ${upstreamRes.status}.`, 'upstream_request_failed');
+      return;
+    }
+
+    const parser = createSseParser();
+    const reader = (Readable as unknown as { fromWeb: (s: unknown) => AsyncIterable<Buffer> }).fromWeb(
+      upstreamRes.body
+    );
+
+    try {
+      for await (const buffer of reader) {
+        if (closed) return;
+        for (const frame of parser.push(buffer.toString('utf8'))) {
+          if (frame.data === '[DONE]') continue;
+          if (!frame.data) continue;
+
+          let payload: {
+            choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+            usage?: unknown;
+          };
+          try {
+            payload = JSON.parse(frame.data);
+          } catch {
+            continue;
+          }
+
+          const delta = payload.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta.length > 0) {
+            sendText(restorer.push(delta));
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    sendText(restorer.flush());
+    recordEvent('upstream_streamed', 200);
+    finish();
+  } catch (error) {
+    if (closed) return;
+    const aborted = error instanceof Error && error.name === 'AbortError';
+    recordEvent(aborted ? 'error' : 'error', aborted ? 504 : 502, aborted ? 'Upstream stream timed out' : 'Upstream stream error');
+    fail(
+      aborted ? 'Upstream provider stream timed out.' : 'Upstream provider stream failed.',
+      aborted ? 'upstream_timeout' : 'upstream_error'
+    );
+  }
+}
 
 export interface GatewayRuntimeOptions {
   apiKey?: string;
@@ -209,6 +464,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       }
 
       apiKeyStore.touch(issued);
+      (req as RequestWithKey).precloakKey = issued;
       next();
     };
 
@@ -222,7 +478,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       mode: cfg.mockMode ? 'mock' : 'upstream',
       auth_required: authRequired(),
       issued_keys: apiKeyStore.activeCount(),
-      streaming_supported: false,
+      streaming_supported: true,
       restore_categories: cfg.restoreCategories,
       timestamp: new Date().toISOString(),
     });
@@ -235,7 +491,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       upstreamConfigured: Boolean(cfg.upstreamBaseUrl),
       authRequired: authRequired(),
       restoreCategories: cfg.restoreCategories,
-      streamingSupported: false,
+      streamingSupported: true,
       maxBodyBytes: MAX_BODY_BYTES,
       upstreamTimeoutMs: cfg.upstreamTimeoutMs,
       secretCategories: Array.from(SECRET_CATEGORIES) as SecretCategory[],
@@ -270,7 +526,8 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       return;
     }
 
-    const policy = gatewayStore.getPolicy();
+    const key = (req as RequestWithKey).precloakKey;
+    const policy = policyForKey(gatewayStore.getPolicy(), key);
     const maskResult = maskSensitiveData(parsed.data.text, policy);
     const duration = elapsedMs(startNs);
 
@@ -349,37 +606,8 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
 
     const requestBody = parsed.data;
 
-    // MVP rejects streaming explicitly rather than corrupting placeholder boundaries
-    if (requestBody.stream === true) {
-      const duration = elapsedMs(startNs);
-      gatewayStore.recordEvent({
-        requestId,
-        timestamp: new Date().toISOString(),
-        maskedCount: 0,
-        restoredCount: 0,
-        categories: [],
-        processingTimeMs: duration,
-        status: 'blocked',
-        mode: cfg.mockMode ? 'mock' : 'upstream',
-        model: requestBody.model,
-        httpStatus: 400,
-        note: 'Streaming request rejected (non-streaming MVP)',
-      });
-      res.setHeader('X-Precloak-Request-Id', requestId);
-      res.setHeader('X-Precloak-Masked-Count', '0');
-      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
-      res.status(400).json({
-        error: {
-          message:
-            'Streaming (stream=true) is not supported in the Precloak MVP because placeholders must be evaluated on complete messages. Set stream=false and retry.',
-          type: 'invalid_request_error',
-          code: 'streaming_not_supported',
-        },
-      });
-      return;
-    }
-
-    const policy = gatewayStore.getPolicy();
+    const key = (req as RequestWithKey).precloakKey;
+    const policy = policyForKey(gatewayStore.getPolicy(), key);
     const { sanitizedRequest, maskResult } = sanitizeChatRequest(requestBody, policy);
 
     // Compute restoration allowlist: secrets are always stripped.
@@ -396,7 +624,7 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       const operatorSet = new Set(cfg.restoreCategories);
       effectiveAllowed = requestedRestore.filter((c) => operatorSet.has(c));
     } else {
-      effectiveAllowed = cfg.restoreCategories;
+      effectiveAllowed = restoreDefaultsForKey(cfg, key);
     }
 
     const restorationPolicy: RestorationPolicy = {
@@ -404,6 +632,21 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       allowedCategories: effectiveAllowed,
       allowSecretRestoration: false, // Hard invariant: never restore secrets automatically
     };
+
+    if (requestBody.stream === true) {
+      await streamChatCompletion({
+        req,
+        res,
+        cfg,
+        requestId,
+        startNs,
+        requestBody,
+        sanitizedRequest,
+        maskResult,
+        restorationPolicy,
+      });
+      return;
+    }
 
     try {
       let rawProviderResponse: ChatCompletionResponse;
@@ -814,7 +1057,10 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       return;
     }
 
-    const issued = apiKeyStore.issue(parsed.data.name, parsed.data.scopes);
+    const issued = apiKeyStore.issue(parsed.data.name, parsed.data.scopes, {
+      environment: parsed.data.environment,
+      policy: parsed.data.policy as KeyPolicy | undefined,
+    });
     if (!issued.ok) {
       res.status(409).json({
         error: { message: issued.error, type: 'invalid_request_error', code: 'key_limit_reached' },
@@ -827,6 +1073,42 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
       // Returned exactly once. Precloak stores only a SHA-256 digest.
       secret: issued.value.secret,
       authRequired: authRequired(),
+    });
+  });
+
+  app.put('/api/keys/:id/policy', (req, res) => {
+    const parsed = apiKeyPolicySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          message: parsed.error.issues[0]?.message ?? 'Invalid key policy.',
+          type: 'invalid_request_error',
+          code: 'validation_error',
+        },
+      });
+      return;
+    }
+
+    const updated = apiKeyStore.setPolicy(req.params.id, parsed.data.policy as KeyPolicy);
+    if (!updated) {
+      res.status(404).json({
+        error: { message: 'Key not found.', type: 'invalid_request_error', code: 'not_found' },
+      });
+      return;
+    }
+
+    // Secret categories are never restorable, whatever a key asks for. Compare
+    // against the request, because the store already stripped them.
+    const requestedRestore = parsed.data.policy.restoreCategories ?? [];
+    const ignoredRestore = requestedRestore.filter((category) => isSecretCategory(category));
+
+    res.json({
+      key: updated,
+      ...(ignoredRestore.length > 0
+        ? {
+            warning: `Ignored restore request for secret categories: ${ignoredRestore.join(', ')}. Secrets are never restored.`,
+          }
+        : {}),
     });
   });
 

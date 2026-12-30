@@ -107,15 +107,16 @@ Your App / SDK
 Precloak Gateway
    1. Authenticates caller (when PRECLOAK_API_KEY is configured)
    2. Validates request payload and size limit (256 KB max)
-   3. Rejects stream=true explicitly (non-streaming MVP)
+   3. Applies the caller key's policy on top of the operator policy
    4. Detects secrets, personal data, and custom rules deterministically
    5. Replaces matches with CSPRNG-tagged placeholders (reused per request)
    6. Forwards ONLY the sanitized request to Mock Provider or validated Upstream URL
    7. Restores ONLY explicitly permitted non-secret categories (secrets blocked)
+      — streaming: holds back a small tail so placeholders are never split
    8. Clears ephemeral placeholder mapping from memory
    9. Records safe metadata only (ID, counts, categories, timing, status)
    ▼
-OpenAI-compatible JSON Response + X-Precloak-* headers
+OpenAI-compatible JSON (or SSE when stream=true) + X-Precloak-* headers
 ```
 
 ---
@@ -178,6 +179,7 @@ Reports gateway availability, active mode (`mock` or `upstream`), whether authen
 | --- | --- |
 | `GET /api/keys` | List issued keys (prefix, scopes, usage). Never returns secrets or digests. |
 | `POST /api/keys` | Issue a key. Body: `{ "name": "ci", "scopes": ["scan","chat"] }`. The secret is returned **once**. |
+| `PUT /api/keys/:id/policy` | Replace the key's policy: category overrides + default restore allowlist. |
 | `DELETE /api/keys/:id` | Revoke immediately. |
 
 Key material (`pc_live_…`) is generated from 16 CSPRNG bytes, stored only as a SHA-256 digest, and compared in constant time. Each key carries a scope allowlist (`scan`, `chat`) and per-key usage counters, both surfaced in the dashboard.
@@ -210,15 +212,11 @@ Response:
 ```
 
 ### `POST /api/v1/chat/completions`
-OpenAI-compatible non-streaming chat completion proxy. Inspects `messages` (string and multipart text arrays) and `tool_calls[].function.arguments`.
+OpenAI-compatible chat completion proxy. Inspects `messages` (string and multipart text arrays) and `tool_calls[].function.arguments`.
 
-Response headers:
-- `X-Precloak-Request-Id`
-- `X-Precloak-Masked-Count`
-- `X-Precloak-Processing-Time`
-- `X-Precloak-Mode`
+Response headers: `X-Precloak-Request-Id`, `X-Precloak-Masked-Count`, `X-Precloak-Processing-Time`, `X-Precloak-Mode`.
 
-Sending `stream: true` returns HTTP `400` with `code: "streaming_not_supported"`.
+**Streaming.** Send `stream: true` and the response is `text/event-stream` (`X-Precloak-Streaming: true`). Each `data:` frame is a normal OpenAI `chat.completion.chunk`, already restored for the categories your policy allows. A provider can split a placeholder across two deltas; the gateway holds back a short tail until each token is complete, so a client never renders `[PC_EMA`. The stream ends with `data: [DONE]`, preceded by an SSE comment carrying `request=… masked=… restored=…` (comments are ignored by every SSE client). Secrets stay masked on both paths.
 
 ---
 
@@ -250,6 +248,38 @@ Dry-run scan:
 ```typescript
 const scan = await cloak.scan('My email is john@example.com');
 ```
+
+Streaming — deltas arrive already restored, and no placeholder is ever cut in half:
+```typescript
+for await (const event of cloak.chat.completions.stream({
+  model: 'gpt-4o-mini',
+  messages: [{ role: 'user', content: 'Reply to jane@example.com' }],
+  precloak: { restore_categories: ['email'] },
+})) {
+  process.stdout.write(event.delta);
+}
+```
+
+### Python SDK
+
+```bash
+pip install ./sdk/python      # zero runtime dependencies
+```
+
+```python
+from precloak import Precloak
+
+pc = Precloak(base_url="https://precloak.internal", api_key="pc_live_...")
+
+safe = pc.protect("Mail kim@example.com about card 4111 1111 1111 1111")
+print(safe.text)   # Mail [PC_EMAIL_1_...] about card [PC_CARD_1_...]
+
+for delta in pc.stream([{"role": "user", "content": "Draft a reply to kim@example.com"}]):
+    print(delta, end="", flush=True)
+```
+
+Same guarantees as the TypeScript client: `protect()` / `scan()`, `chat()`, `stream()`, `health()`,
+typed errors with `status` and `code`. Tests: `PRECLOAK_KEY=… pytest sdk/python/tests`.
 
 > Never put upstream provider API keys (`UPSTREAM_API_KEY`) in browser code.
 
@@ -293,7 +323,7 @@ npm test
 
 - **Regex-based detection** can miss obfuscated secrets, unusual formats, or free-form personal information, and can occasionally match benign strings.
 - **Phone matching** uses region heuristics and does not cover every international numbering format.
-- **Non-streaming only:** `stream=true` is explicitly rejected in this MVP.
+- **Streaming restore is bounded:** the gateway holds back up to 64 characters while waiting for a placeholder to close, and restoration applies to text deltas only (tool-call payloads in a streamed response stay masked).
 - **In-memory state:** Custom rules and safe activity logs reset on server restart (no database in MVP).
 - **Gateway boundary:** Only requests routed through Precloak receive protection.
 - **Connectors are model-invoked:** Precloak-as-connector protects what the AI writes and sends, gate-keeps outbound actions, and redacts on request — it cannot intercept the message you type before you send it. ChatGPT additionally cannot add custom MCP servers on mobile at all (web only).

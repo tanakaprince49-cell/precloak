@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { isSecretCategory } from './patterns.ts';
+import type { DetectionCategory } from './types.ts';
 
 /**
  * Issued gateway credentials for Precloak for Developers.
@@ -9,15 +11,33 @@ import crypto from 'node:crypto';
  * - Comparison is constant-time over digests, so neither length nor prefix
  *   timing leaks whether a guess was close.
  * - Revocation is immediate and permanent for the process lifetime.
- * - Keys carry a scope allowlist and per-key usage counters that feed the
- *   dashboard without ever recording prompt content.
+ * - Keys carry a scope allowlist, an environment, an optional per-key policy,
+ *   and usage counters that feed the dashboard without ever recording prompt
+ *   content.
  */
 
 export type ApiKeyScope = 'scan' | 'chat';
-
 export const API_KEY_SCOPES: ApiKeyScope[] = ['scan', 'chat'];
 
-interface ApiKeyRecord {
+/** `test` keys are for staging; `live` keys are what production carries. */
+export type KeyEnvironment = 'test' | 'live';
+export const KEY_ENVIRONMENTS: KeyEnvironment[] = ['test', 'live'];
+
+/**
+ * Per-key policy. Merged on top of the operator policy, so a key can tighten
+ * (or widen, if the operator allows it) the categories its traffic is scanned
+ * for, and pick its own default restore allowlist.
+ *
+ * Secrets are never restorable regardless of what a key asks for.
+ */
+export interface KeyPolicy {
+  /** Category overrides. Omitted categories inherit the operator policy. */
+  enabledCategories?: Partial<Record<DetectionCategory, boolean>>;
+  /** Default restoration allowlist for this key. Secret categories are ignored. */
+  restoreCategories?: DetectionCategory[];
+}
+
+export interface ApiKeyRecord {
   id: string;
   name: string;
   prefix: string;
@@ -27,6 +47,8 @@ interface ApiKeyRecord {
   requestCount: number;
   revokedAt: string | null;
   scopes: ApiKeyScope[];
+  environment: KeyEnvironment;
+  policy: KeyPolicy;
 }
 
 /** Dashboard-safe view. Never includes the digest or the raw secret. */
@@ -40,11 +62,18 @@ export interface PublicApiKey {
   revoked: boolean;
   status: 'active' | 'revoked';
   scopes: ApiKeyScope[];
+  environment: KeyEnvironment;
+  policy: KeyPolicy;
 }
 
 export interface IssuedApiKey {
   key: PublicApiKey;
   secret: string;
+}
+
+export interface IssueOptions {
+  environment?: KeyEnvironment;
+  policy?: KeyPolicy;
 }
 
 const MAX_KEYS = 20;
@@ -64,6 +93,11 @@ function toPublic(record: ApiKeyRecord): PublicApiKey {
     revoked: record.revokedAt !== null,
     status: record.revokedAt !== null ? 'revoked' : 'active',
     scopes: [...record.scopes],
+    environment: record.environment,
+    policy: {
+      ...(record.policy.enabledCategories ? { enabledCategories: { ...record.policy.enabledCategories } } : {}),
+      ...(record.policy.restoreCategories ? { restoreCategories: [...record.policy.restoreCategories] } : {}),
+    },
   };
 }
 
@@ -73,26 +107,34 @@ export class ApiKeyStore {
   /** Issues a new key. The raw secret is present only in this return value. */
   issue(
     name: string,
-    scopes: ApiKeyScope[] = API_KEY_SCOPES
+    scopes: ApiKeyScope[] = API_KEY_SCOPES,
+    options: IssueOptions = {}
   ): { ok: true; value: IssuedApiKey } | { ok: false; error: string } {
     const active = this.keys.filter((k) => k.revokedAt === null);
     if (active.length >= MAX_KEYS) {
       return { ok: false, error: `Key limit reached (${MAX_KEYS} active keys). Revoke one first.` };
     }
 
+    const environment: KeyEnvironment = options.environment === 'test' ? 'test' : 'live';
     const cleanName = name.trim().slice(0, 80) || 'Untitled key';
-    const raw = `pc_live_${crypto.randomBytes(16).toString('hex')}`;
+    const raw = `pc_${environment}_${crypto.randomBytes(16).toString('hex')}`;
     const record: ApiKeyRecord = {
       id: `key_${crypto.randomBytes(6).toString('hex')}`,
       name: cleanName,
-      prefix: raw.slice(0, 14),
+      prefix: raw.slice(0, environment.length + 11),
       hash: sha256(raw).toString('hex'),
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       requestCount: 0,
       revokedAt: null,
       scopes: scopes.length > 0 ? [...scopes] : [...API_KEY_SCOPES],
+      environment,
+      policy: {},
     };
+
+    if (options.policy) {
+      this.applyPolicy(record, options.policy);
+    }
 
     this.keys.unshift(record);
     return { ok: true, value: { key: toPublic(record), secret: raw } };
@@ -100,6 +142,31 @@ export class ApiKeyStore {
 
   list(): PublicApiKey[] {
     return this.keys.map(toPublic);
+  }
+
+  /** Replaces a key's policy. Returns the updated public view, or null if unknown. */
+  setPolicy(id: string, policy: KeyPolicy): PublicApiKey | null {
+    const record = this.keys.find((k) => k.id === id);
+    if (!record) return null;
+    record.policy = {};
+    this.applyPolicy(record, policy);
+    return toPublic(record);
+  }
+
+  private applyPolicy(record: ApiKeyRecord, policy: KeyPolicy): void {
+    if (policy.enabledCategories && typeof policy.enabledCategories === 'object') {
+      const entries = Object.entries(policy.enabledCategories).filter(([, value]) => typeof value === 'boolean');
+      if (entries.length > 0) {
+        record.policy.enabledCategories = Object.fromEntries(entries) as Partial<Record<DetectionCategory, boolean>>;
+      }
+    }
+    if (Array.isArray(policy.restoreCategories)) {
+      // Secrets are stripped at write time so stored state always matches
+      // behaviour: a key can ask, but it can never actually restore a secret.
+      record.policy.restoreCategories = Array.from(
+        new Set(policy.restoreCategories.filter((category) => Boolean(category) && !isSecretCategory(category)))
+      );
+    }
   }
 
   revoke(id: string): boolean {
@@ -114,8 +181,8 @@ export class ApiKeyStore {
   }
 
   /**
-   * Verifies a presented secret. Returns the matching record plus whether the
-   * requested scope is allowed, or null when the key is unknown/revoked.
+   * Verifies a presented secret. Returns the matching record (which carries the
+   * per-key policy), or null when the key is unknown, revoked, or out of scope.
    */
   authenticate(secret: string, scope?: ApiKeyScope): ApiKeyRecord | null {
     if (!secret || typeof secret !== 'string') return null;

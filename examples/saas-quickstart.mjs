@@ -41,6 +41,48 @@ async function protect(text) {
   };
 }
 
+/** 2b. Streaming: same endpoint with stream: true. Deltas arrive already restored. */
+async function streamChat(messages, { restore = ['email', 'phone'], model = 'gpt-4o-mini' } = {}) {
+  const res = await fetch(`${BASE}/api/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${KEY}`,
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({ model, messages, stream: true, precloak: { restore_categories: restore } }),
+  });
+  if (!res.ok || !res.body) throw new Error(`stream failed (${res.status})`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let frames = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf('\n');
+    while (newline !== -1) {
+      const line = buffer.slice(0, newline).replace(/\r$/, '');
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+      if (!line.startsWith('data: ')) continue;
+      const data = line.slice(6);
+      if (data === '[DONE]') return { text, frames };
+      const chunk = JSON.parse(data);
+      const delta = chunk.choices?.[0]?.delta?.content;
+      if (delta) {
+        text += delta;
+        frames += 1;
+      }
+    }
+  }
+  return { text, frames };
+}
+
 /** 2. OpenAI-compatible call. Same shape you already send; masking happens inside. */
 async function chat(messages, { restore = ['email', 'phone'], model = 'gpt-4o-mini' } = {}) {
   const res = await fetch(`${BASE}/api/v1/chat/completions`, {
@@ -88,7 +130,15 @@ console.log('masked    :', completion.headers.masked, 'values in', completion.he
 console.log('restored  :', completion.meta.restored_count, 'of', completion.meta.masked_count);
 console.log('secrets   : still masked →', completion.meta.categories_detected?.join(', '));
 
-console.log('\n— 3. the invariant —\n');
+console.log('\n— 3. stream(): the same guarantees, delta by delta —\n');
+const streamed = await streamChat([{ role: 'user', content: `Draft a reply to: ${supportNote}` }]);
+console.log('frames    :', streamed.frames);
+console.log('first line:', streamed.text.split('\n')[1]);
+const brokenTokens = (streamed.text.match(/\[PC_[^\]]*$/m) ?? []).length;
+console.log('split placeholders:', brokenTokens, '(must be 0)');
+console.log('card still masked :', !streamed.text.includes(demoCard));
+
+console.log('\n— 4. the invariant —\n');
 const leaked = ['jane@acme.co.zw', demoCard, demoKey].filter((value) =>
   JSON.stringify(completion.meta).includes(value)
 );

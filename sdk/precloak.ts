@@ -55,8 +55,9 @@ export interface ChatCompletionCreateParams {
   temperature?: number;
   max_tokens?: number;
   /**
-   * Unsupported in MVP. Passing stream: true throws a PrecloakError before
-   * sending the request.
+   * When true, use `chat.completions.stream()` — it returns an async iterator of
+   * text deltas with placeholders already restored. Passing stream: true here
+   * throws, because a single resolved object cannot represent a stream.
    */
   stream?: boolean;
   tools?: Array<Record<string, unknown>>;
@@ -65,6 +66,18 @@ export interface ChatCompletionCreateParams {
     restore_categories?: PrecloakCategory[];
     echo_sanitized?: boolean;
   };
+}
+
+export interface ChatCompletionStreamEvent {
+  /** Text safe to append to the UI. Already restored where policy allows. */
+  delta: string;
+  /** Raw provider chunk, for clients that need the full envelope. */
+  chunk: Record<string, unknown>;
+}
+
+export interface StreamOptions {
+  /** Abort the stream from the caller side. */
+  signal?: AbortSignal;
 }
 
 export interface PrecloakResponseHeaders {
@@ -143,6 +156,10 @@ export class Precloak {
   public readonly chat: {
     completions: {
       create: (params: ChatCompletionCreateParams) => Promise<ChatCompletionResult>;
+      stream: (
+        params: Omit<ChatCompletionCreateParams, 'stream'>,
+        options?: StreamOptions
+      ) => AsyncGenerator<ChatCompletionStreamEvent, void, unknown>;
     };
   };
 
@@ -161,6 +178,7 @@ export class Precloak {
     this.chat = {
       completions: {
         create: (params) => this.createChatCompletion(params),
+        stream: (params, options) => this.streamChatCompletion(params, options),
       },
     };
   }
@@ -241,8 +259,8 @@ export class Precloak {
   ): Promise<ChatCompletionResult> {
     if (params.stream === true) {
       throw new PrecloakError(
-        'Streaming (stream=true) is not supported in Precloak MVP. Use stream=false.',
-        { code: 'streaming_not_supported', type: 'unsupported_feature' }
+        'Use chat.completions.stream() for streamed responses — create() resolves a single completion.',
+        { code: 'use_stream_method', type: 'invalid_request' }
       );
     }
 
@@ -255,6 +273,104 @@ export class Precloak {
       ...data,
       _headers: this.parseGatewayHeaders(headers),
     };
+  }
+
+  /**
+   * Streams a completion as server-sent events.
+   *
+   * Each yielded `delta` is already restored under the gateway's policy, and no
+   * placeholder is ever cut in half — the gateway holds back a small tail until
+   * a token is complete. Secrets stay masked.
+   */
+  private async *streamChatCompletion(
+    params: Omit<ChatCompletionCreateParams, 'stream'>,
+    options?: StreamOptions
+  ): AsyncGenerator<ChatCompletionStreamEvent, void, unknown> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const onAbort = () => controller.abort();
+    options?.signal?.addEventListener('abort', onAbort);
+
+    try {
+      const response = await this.fetchImpl(`${this.baseURL}/api/v1/chat/completions`, {
+        method: 'POST',
+        headers: { ...this.buildHeaders(), Accept: 'text/event-stream' },
+        body: JSON.stringify({ ...params, stream: true }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        // Error responses are JSON, not a stream.
+        let message = `Precloak stream failed with HTTP ${response.status}.`;
+        let code: string | undefined;
+        try {
+          const payload = (await response.json()) as { error?: { message?: string; code?: string } };
+          if (payload?.error?.message) message = payload.error.message;
+          code = payload?.error?.code;
+        } catch {
+          /* keep the status message */
+        }
+        throw new PrecloakError(message, { status: response.status, code, type: 'stream_error' });
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newline = buffer.indexOf('\n');
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline).replace(/\r$/, '');
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf('\n');
+
+          if (!line.startsWith('data: ')) continue;
+          const data = line.slice(6);
+          if (data === '[DONE]') return;
+
+          let chunk: Record<string, unknown>;
+          try {
+            chunk = JSON.parse(data) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if ('error' in chunk) {
+            const error = chunk.error as { message?: string; code?: string } | undefined;
+            throw new PrecloakError(error?.message ?? 'Upstream provider stream failed.', {
+              code: error?.code,
+              type: 'stream_error',
+            });
+          }
+
+          const choices = chunk.choices as
+            | Array<{ delta?: { content?: string }; finish_reason?: string | null }>
+            | undefined;
+          const delta = choices?.[0]?.delta?.content ?? '';
+          if (delta.length > 0) {
+            yield { delta, chunk };
+          } else if (choices?.[0]?.finish_reason) {
+            yield { delta: '', chunk };
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof PrecloakError) throw err;
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new PrecloakError('Precloak stream was aborted.', { code: 'aborted', type: 'network_error' });
+      }
+      throw new PrecloakError(
+        err instanceof Error ? `Network error streaming from Precloak: ${err.message}` : 'Network error streaming from Precloak.',
+        { code: 'network_error', type: 'network_error' }
+      );
+    } finally {
+      clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   /**

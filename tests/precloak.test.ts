@@ -266,7 +266,7 @@ describe('Precloak HTTP Gateway, Mock Provider & SDK', () => {
     const body = await res.json();
     expect(body.status).toBe('ok');
     expect(body.mode).toBe('mock');
-    expect(body.streaming_supported).toBe(false);
+    expect(body.streaming_supported).toBe(true);
   });
 
   it('runs the full mock provider pipeline proving raw secrets never reach the provider', async () => {
@@ -309,20 +309,78 @@ describe('Precloak HTTP Gateway, Mock Provider & SDK', () => {
     expect(eventsJson).not.toContain(fakeSecret);
   });
 
-  it('rejects stream=true explicitly on both API and SDK', async () => {
+  it('streams SSE deltas, restores allowed placeholders, and never splits a placeholder', async () => {
+    const email = 'stream.user@example.com';
+    const secret = ['AKIA', 'IOSFODNN7STREAMX'].join('');
+    const card = '4111 1111 1111 1111';
+
     const res = await fetch(`${openBaseUrl}/api/v1/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({
         model: 'precloak-mock-1',
         stream: true,
-        messages: [{ role: 'user', content: 'Hello' }],
+        messages: [{ role: 'user', content: `Mail ${email}, card ${card}, key ${secret}.` }],
+        precloak: { restore_categories: ['email'] },
       }),
     });
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error.code).toBe('streaming_not_supported');
 
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    expect(res.headers.get('x-precloak-streaming')).toBe('true');
+    expect(res.headers.get('x-precloak-masked-count')).toBe('3');
+
+    const raw = await res.text();
+    let assembled = '';
+    let frameCount = 0;
+
+    for (const line of raw.split('\n')) {
+      if (!line.startsWith('data: ')) continue;
+      const data = line.slice(6);
+      if (data === '[DONE]') break;
+      const chunk = JSON.parse(data);
+      frameCount += 1;
+      assembled += chunk.choices?.[0]?.delta?.content ?? '';
+    }
+
+    expect(frameCount).toBeGreaterThan(3);
+
+    // Placeholders are never cut in half, even though the mock provider chunks
+    // straight through them.
+    const opens = assembled.split('[PC_').length - 1;
+    const wellFormed = assembled.match(/\[PC_[A-Z_]+_\d+_[A-F0-9]{6}\]/g) ?? [];
+    expect(opens - wellFormed.length).toBe(0);
+
+    // Allowed category restored; secrets never.
+    expect(assembled).toContain(email);
+    expect(assembled).not.toContain(secret);
+    expect(assembled).not.toContain(card);
+    expect(assembled).toMatch(/\[PC_CARD_1_[A-F0-9]{6}\]/);
+
+    // End-of-stream telemetry travels as an SSE comment, which clients ignore.
+    expect(raw).toContain(': precloak request=');
+  });
+
+  it('streams through the SDK with the same guarantees', async () => {
+    const cloak = new Precloak({ baseURL: openBaseUrl });
+    const email = 'sdk.stream@example.com';
+    let text = '';
+    let events = 0;
+
+    for await (const event of cloak.chat.completions.stream({
+      model: 'precloak-mock-1',
+      messages: [{ role: 'user', content: `Ping ${email} please.` }],
+      precloak: { restore_categories: ['email'] },
+    })) {
+      events += 1;
+      text += event.delta;
+    }
+
+    expect(events).toBeGreaterThan(2);
+    expect(text).toContain(email);
+  });
+
+  it('keeps create() as the non-streaming path and says so', async () => {
     const cloak = new Precloak({ baseURL: openBaseUrl });
     await expect(
       cloak.chat.completions.create({
@@ -330,7 +388,7 @@ describe('Precloak HTTP Gateway, Mock Provider & SDK', () => {
         stream: true,
         messages: [{ role: 'user', content: 'Hello' }],
       })
-    ).rejects.toThrow(PrecloakError);
+    ).rejects.toThrow(/chat\.completions\.stream/);
   });
 
   it('rejects malformed and oversized requests safely', async () => {

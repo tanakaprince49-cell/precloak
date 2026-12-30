@@ -11,6 +11,10 @@ info:
     * `POST /api/v1/chat/completions` — OpenAI-compatible proxy. Request content is
       masked before it leaves your infrastructure; placeholders in the provider's
       reply are restored only for the non-secret categories your policy allows.
+      Set `stream: true` for Server-Sent Events: deltas arrive already restored,
+      and a placeholder is never split across two deltas.
+    * Every API key can carry its own policy (categories + restore allowlist), so
+      one deployment can serve several tenants or a test/live split.
 
     **Hard invariants**
 
@@ -40,6 +44,8 @@ tags:
     description: Detect and mask without contacting an AI provider.
   - name: Gateway
     description: OpenAI-compatible privacy proxy with placeholder restoration.
+  - name: Keys
+    description: Issue, scope and configure gateway credentials.
   - name: Meta
     description: Non-sensitive service metadata.
 
@@ -124,9 +130,15 @@ paths:
         back in the response are restored for `precloak.restore_categories`
         (intersected with the operator policy). Secrets stay masked forever.
 
-        **Streaming is not supported** — `stream: true` returns `400`
-        `streaming_not_supported`, because placeholders must be resolved on complete
-        messages.
+        **Streaming** — send `stream: true` and the response is
+        `text/event-stream`. Each `data:` frame is an OpenAI
+        `chat.completion.chunk`. Deltas are restored under the same policy, and
+        the gateway holds back a small tail so a placeholder is never emitted half
+        written. The stream ends with `data: [DONE]`; an SSE comment line carrying
+        `request=… masked=… restored=…` precedes it and is ignored by clients.
+
+        Response headers on the streaming path: `X-Precloak-Request-Id`,
+        `X-Precloak-Masked-Count`, `X-Precloak-Mode`, `X-Precloak-Streaming: true`.
       requestBody:
         required: true
         content:
@@ -147,7 +159,9 @@ paths:
                     restore_categories: [email, phone]
       responses:
         '200':
-          description: Provider reply, with allowed placeholders restored
+          description: |
+            Provider reply, with allowed placeholders restored. When the request
+            sets `stream: true` the body is `text/event-stream` instead of JSON.
           headers:
             X-Precloak-Request-Id: { $ref: '#/components/headers/RequestId' }
             X-Precloak-Masked-Count: { $ref: '#/components/headers/MaskedCount' }
@@ -198,6 +212,49 @@ paths:
           $ref: '#/components/responses/UpstreamError'
         '504':
           $ref: '#/components/responses/UpstreamTimeout'
+
+  /api/keys/{id}/policy:
+    put:
+      tags: [Keys]
+      operationId: setKeyPolicy
+      summary: Replace a key's policy
+      description: |
+        Sets the category overrides and default restore allowlist for one key.
+        Categories omitted from `enabledCategories` inherit the operator policy;
+        secret categories are stripped from `restoreCategories` and reported in a
+        `warning`, because secrets are never restorable. Send `{ "policy": {} }` to
+        reset the key to the operator default.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [policy]
+              properties:
+                policy: { $ref: '#/components/schemas/KeyPolicy' }
+      responses:
+        '200':
+          description: Updated key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { $ref: '#/components/schemas/ApiKey' }
+                  warning: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Unknown key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/health:
     get:
@@ -360,7 +417,9 @@ components:
         user: { type: string }
         stream:
           type: boolean
-          description: Must be `false` or omitted. `true` returns 400.
+          description: |
+            `true` switches the response to Server-Sent Events. Deltas are already
+            restored for allowed categories; secrets stay masked.
         precloak:
           type: object
           description: Precloak-specific request options.
@@ -414,6 +473,37 @@ components:
             categories_detected: { type: array, items: { type: string } }
             restored_categories: { type: array, items: { type: string } }
             processing_time_ms: { type: number }
+
+    KeyPolicy:
+      type: object
+      description: Per-key policy, merged on top of the operator policy.
+      properties:
+        enabledCategories:
+          type: object
+          additionalProperties: { type: boolean }
+          description: 'Category overrides, e.g. `{"phone": false}`.'
+        restoreCategories:
+          type: array
+          items: { type: string }
+          description: Default restore allowlist for this key. Secret categories are dropped.
+
+    ApiKey:
+      type: object
+      description: Dashboard-safe view of a key. Never contains the secret or its digest.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        environment:
+          type: string
+          enum: [test, live]
+        scopes:
+          type: array
+          items: { type: string, enum: [scan, chat] }
+        policy: { $ref: '#/components/schemas/KeyPolicy' }
+        requestCount: { type: integer }
+        lastUsedAt: { type: string, nullable: true }
+        status: { type: string, enum: [active, revoked] }
 
     Error:
       type: object

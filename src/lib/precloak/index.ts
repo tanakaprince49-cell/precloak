@@ -10,3 +10,5 @@ export * from './pipeline.ts';
 export * from './store.ts';
 export * from './webhooks.ts';
 export * from './apiKeys.ts';
+export * from './streamRestore.ts';
+export * from './sse.ts';

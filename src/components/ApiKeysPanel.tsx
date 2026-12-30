@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Check, Copy, KeyRound, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Copy, KeyRound, Loader2, Plus, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+
+interface KeyPolicy {
+  enabledCategories?: Record<string, boolean>;
+  restoreCategories?: string[];
+}
+
+interface CategoryMeta {
+  id: string;
+  label: string;
+  group: 'secret' | 'personal' | 'custom';
+  restorableByPolicy: boolean;
+  defaultEnabled: boolean;
+}
 
 interface ApiKeySummary {
   id: string;
@@ -12,6 +25,8 @@ interface ApiKeySummary {
   revoked: boolean;
   status: 'active' | 'revoked';
   scopes: string[];
+  environment: 'test' | 'live';
+  policy: KeyPolicy;
 }
 
 interface ApiKeysResponse {
@@ -36,16 +51,29 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
   const [data, setData] = useState<ApiKeysResponse | null>(null);
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<string[]>(['scan', 'chat']);
+  const [environment, setEnvironment] = useState<'live' | 'test'>('live');
+  const [catalog, setCatalog] = useState<CategoryMeta[]>([]);
   const [creating, setCreating] = useState(false);
   const [freshSecret, setFreshSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [policyFor, setPolicyFor] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ enabled: Record<string, boolean>; restore: string[] }>({
+    enabled: {},
+    restore: [],
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyNote, setPolicyNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/keys');
-      if (res.ok) setData((await res.json()) as ApiKeysResponse);
+      const [keysRes, rulesRes] = await Promise.all([fetch('/api/keys'), fetch('/api/rules')]);
+      if (keysRes.ok) setData((await keysRes.json()) as ApiKeysResponse);
+      if (rulesRes.ok) {
+        const rules = (await rulesRes.json()) as { catalog?: CategoryMeta[] };
+        setCatalog(rules.catalog ?? []);
+      }
     } catch {
       setError('Could not reach the gateway control plane.');
     } finally {
@@ -65,7 +93,7 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
       const res = await fetch('/api/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), scopes }),
+        body: JSON.stringify({ name: name.trim(), scopes, environment }),
       });
       const payload = (await res.json()) as { secret?: string; error?: { message: string } };
       if (!res.ok || !payload.secret) {
@@ -89,6 +117,60 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
       if (res.ok) await load();
     } catch {
       setError('Could not revoke that key.');
+    }
+  };
+
+  const openPolicy = (key: ApiKeySummary) => {
+    if (policyFor === key.id) {
+      setPolicyFor(null);
+      return;
+    }
+    const enabled: Record<string, boolean> = {};
+    for (const meta of catalog) {
+      const override = key.policy?.enabledCategories?.[meta.id];
+      enabled[meta.id] = typeof override === 'boolean' ? override : meta.defaultEnabled;
+    }
+    setDraft({ enabled, restore: [...(key.policy?.restoreCategories ?? [])] });
+    setPolicyNote(null);
+    setPolicyFor(key.id);
+  };
+
+  const savePolicy = async (id: string) => {
+    if (savingPolicy) return;
+    setSavingPolicy(true);
+    setPolicyNote(null);
+    try {
+      const res = await fetch(`/api/keys/${id}/policy`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ policy: { enabledCategories: draft.enabled, restoreCategories: draft.restore } }),
+      });
+      const payload = (await res.json()) as { warning?: string; error?: { message: string } };
+      if (!res.ok) {
+        setPolicyNote(payload.error?.message ?? 'Could not save that policy.');
+        return;
+      }
+      setPolicyNote(payload.warning ?? 'Policy saved. New requests on this key use it immediately.');
+      await load();
+    } catch {
+      setPolicyNote('Network error while saving the policy.');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const resetPolicy = async (id: string) => {
+    try {
+      await fetch(`/api/keys/${id}/policy`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ policy: {} }),
+      });
+      setPolicyFor(null);
+      setPolicyNote(null);
+      await load();
+    } catch {
+      setPolicyNote('Network error while resetting the policy.');
     }
   };
 
@@ -183,6 +265,29 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
             })}
           </div>
 
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8497B3]">Env</span>
+            {(['live', 'test'] as const).map((env) => (
+              <button
+                key={env}
+                type="button"
+                onClick={() => setEnvironment(env)}
+                className={`rounded-lg px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] ring-1 ring-inset transition-colors ${
+                  environment === env
+                    ? env === 'live'
+                      ? 'bg-emerald-500/12 text-emerald-700 ring-emerald-500/30'
+                      : 'bg-blue-500/12 text-blue-700 ring-blue-500/30'
+                    : 'bg-white/60 text-[#8497B3] ring-slate-900/[0.07] hover:text-[#526480]'
+                }`}
+              >
+                pc_{env}_
+              </button>
+            ))}
+            <span className="text-[10.5px] text-[#8497B3]">
+              Keys carry their own categories and restore allowlist — edit any key below.
+            </span>
+          </div>
+
           {data ? <p className="mt-2 text-[10.5px] text-[#7A8BA6]">{data.enforceHint}</p> : null}
           {error ? (
             <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-600">
@@ -244,7 +349,17 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
           <div className="overflow-hidden rounded-2xl border border-slate-900/[0.07]">
             <div className="divide-y divide-blue-200/30">
               {activeKeys.map((key) => (
-                <div key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
+                <div key={key.id}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.05em] ring-1 ring-inset ${
+                      key.environment === 'test'
+                        ? 'bg-blue-500/10 text-blue-700 ring-blue-500/25'
+                        : 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25'
+                    }`}
+                  >
+                    {key.environment}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px] font-semibold text-[#0B1528]">{key.name}</p>
                     <p className="font-mono text-[10.5px] text-[#8497B3]">{key.prefix}••••••••••••••••</p>
@@ -265,12 +380,127 @@ export function ApiKeysPanel({ onKeyCreated, currentKey }: ApiKeysPanelProps) {
                   </span>
                   <button
                     type="button"
+                    onClick={() => openPolicy(key)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition-colors ${
+                      policyFor === key.id
+                        ? 'border-blue-400/60 bg-blue-500/10 text-blue-700'
+                        : 'border-slate-900/[0.08] bg-white/70 text-[#64748B] hover:border-blue-300 hover:text-blue-700'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-2.5 w-2.5" />
+                    Policy
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleRevoke(key.id)}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-900/[0.08] bg-white/70 px-2 py-1 text-[10.5px] font-semibold text-[#64748B] transition-colors hover:border-red-300 hover:text-red-600"
                   >
                     <Trash2 className="h-2.5 w-2.5" />
                     Revoke
                   </button>
+                </div>
+
+                <AnimatePresence>
+                  {policyFor === key.id ? (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="overflow-hidden border-t border-blue-200/30 bg-white/45"
+                    >
+                      <div className="space-y-3 px-4 py-3">
+                        <div>
+                          <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8497B3]">
+                            Scan for
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {catalog.map((meta) => {
+                              const on = draft.enabled[meta.id] ?? meta.defaultEnabled;
+                              return (
+                                <button
+                                  key={meta.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      enabled: { ...prev.enabled, [meta.id]: !on },
+                                    }))
+                                  }
+                                  className={`rounded-lg px-2 py-1 text-[10.5px] font-medium ring-1 ring-inset transition-colors ${
+                                    on
+                                      ? 'bg-blue-500/10 text-blue-700 ring-blue-500/25'
+                                      : 'bg-white/70 text-[#94A3B8] ring-slate-900/[0.07] hover:text-[#526480]'
+                                  }`}
+                                >
+                                  {meta.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8497B3]">
+                            Restore in replies
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {catalog
+                              .filter((meta) => meta.restorableByPolicy)
+                              .map((meta) => {
+                                const on = draft.restore.includes(meta.id);
+                                return (
+                                  <button
+                                    key={meta.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setDraft((prev) => ({
+                                        ...prev,
+                                        restore: on
+                                          ? prev.restore.filter((id) => id !== meta.id)
+                                          : [...prev.restore, meta.id],
+                                      }))
+                                    }
+                                    className={`rounded-lg px-2 py-1 text-[10.5px] font-medium ring-1 ring-inset transition-colors ${
+                                      on
+                                        ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25'
+                                        : 'bg-white/70 text-[#94A3B8] ring-slate-900/[0.07] hover:text-[#526480]'
+                                    }`}
+                                  >
+                                    {meta.label}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                          <p className="mt-1.5 text-[10px] text-[#8497B3]">
+                            Secrets are never restorable, whatever you pick here.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void savePolicy(key.id)}
+                            disabled={savingPolicy}
+                            className="btn-primary-saas inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50"
+                          >
+                            {savingPolicy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                            Save policy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void resetPolicy(key.id)}
+                            className="rounded-lg border border-slate-900/[0.08] bg-white/70 px-2.5 py-1.5 text-[11px] font-semibold text-[#64748B] hover:border-slate-300"
+                          >
+                            Reset to operator default
+                          </button>
+                          {policyNote ? (
+                            <span className="text-[10.5px] font-medium text-[#3A5173]">{policyNote}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
                 </div>
               ))}
             </div>
