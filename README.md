@@ -1,8 +1,8 @@
-# DataVeil — AI Data Privacy Gateway
+# Precloak | AI Data Privacy Gateway
 
-DataVeil is a deterministic privacy layer that sits between your application and an AI model provider. It inspects outgoing requests using regular expressions and rule-based patterns (**no AI model calls required**), replaces detected sensitive values with request-scoped placeholders, forwards only the sanitized request to the provider, and optionally restores permitted non-secret placeholders on the way back.
+**Precloak** is a deterministic privacy layer that sits between your application and an AI model provider. It inspects outgoing requests using regular expressions and rule-based patterns (**no AI model calls required**), replaces detected sensitive values with request-scoped placeholders, forwards only the sanitized request to the provider, and optionally restores permitted non-secret placeholders on the way back.
 
-> **Important limitation:** DataVeil is a rule-based MVP gateway, not an enterprise DLP guarantee. Regex detection can miss novel formats or produce false positives, and only traffic routed through DataVeil receives protection.
+> **Important limitation:** Precloak is a rule-based MVP gateway, not an enterprise DLP guarantee. Regex detection can miss novel formats or produce false positives, and only traffic routed through Precloak receives protection.
 
 ---
 
@@ -12,7 +12,7 @@ DataVeil is a deterministic privacy layer that sits between your application and
 Your App / SDK
    │  POST /api/v1/chat/completions
    ▼
-DataVeil Gateway
+Precloak Gateway
    1. Authenticates caller (when DATAVEIL_API_KEY is configured)
    2. Validates request payload and size limit (256 KB max)
    3. Rejects stream=true explicitly (non-streaming MVP)
@@ -46,7 +46,7 @@ OpenAI-compatible JSON Response + X-DataVeil-* headers
 
 ### Mock mode (zero AI credits)
 
-When `UPSTREAM_BASE_URL` is empty or `DATAVEIL_MOCK_MODE=true`, DataVeil automatically routes `/api/v1/chat/completions` to the built-in local Mock Provider. The Mock Provider echoes the sanitized text it actually received so you can verify that no raw secrets or personal data leave DataVeil, and test placeholder restoration end-to-end without spending any API credits.
+When `UPSTREAM_BASE_URL` is empty or `DATAVEIL_MOCK_MODE=true`, Precloak automatically routes `/api/v1/chat/completions` to the built-in local Mock Provider. The Mock Provider echoes the sanitized text it actually received so you can verify that no raw secrets or personal data leave Precloak, and test placeholder restoration end-to-end without spending any API credits.
 
 ---
 
@@ -181,7 +181,7 @@ npm test
 - **Phone matching** uses region heuristics and does not cover every international numbering format.
 - **Non-streaming only:** `stream=true` is explicitly rejected in this MVP.
 - **In-memory state:** Custom rules and safe activity logs reset on server restart (no database in MVP).
-- **Gateway boundary:** Only requests routed through DataVeil receive protection.
+- **Gateway boundary:** Only requests routed through Precloak receive protection.
 - Always test custom rules and integrations before using in production.
 
 ---
