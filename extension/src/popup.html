@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Precloak</title>
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <img src="icons/icon48.png" alt="" width="26" height="26" />
+      <div class="grow">
+        <h1>Precloak</h1>
+        <p class="hint" id="version">Private AI</p>
+      </div>
+      <span class="badge off" id="siteBadge">checking…</span>
+    </header>
+
+    <main id="root">
+      <section class="card pad" id="statusCard">
+        <p class="label">This conversation</p>
+        <p class="stat" id="chatStat">—</p>
+        <p class="hint" id="chatHint">Open a chat on a supported site to begin.</p>
+      </section>
+
+      <section class="card pad">
+        <p class="label">Replacement style</p>
+        <div class="pillrow" id="styleRow"></div>
+        <p class="hint" id="styleHint"></p>
+      </section>
+
+      <section class="card pad">
+        <div class="row">
+          <div class="grow">
+            <p class="label">Restore values in replies</p>
+            <p class="hint">Swap your real values back into the model's answers, locally.</p>
+          </div>
+          <button class="switch" id="restoreSwitch" type="button" aria-label="Restore values"></button>
+        </div>
+      </section>
+
+      <section class="card pad">
+        <p class="label">Recent conversations</p>
+        <div id="chatList" class="chats"></div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <button class="btn" id="openOptions" type="button">Settings</button>
+      <button class="btn primary" id="openDocs" type="button">How it works</button>
+    </footer>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

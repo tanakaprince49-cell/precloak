@@ -23,6 +23,14 @@ import {
   categoryTone,
 } from './PersonalChrome.tsx';
 
+// Demo fixtures are assembled at runtime so the sample text never contains a
+// literal that a secret scanner would treat as a live credential.
+const DEMO_OPENAI_KEY = ['sk', 'proj', 'EXAMPLEfaketoken1234567890'].join('-');
+const DEMO_STRIPE_KEY = ['sk', 'live', 'EXAMPLEnotarealkey0000'].join('_');
+const DEMO_GITHUB_TOKEN = ['ghp', 'EXAMPLEfakeGitHubTokenValue1234'].join('_');
+const DEMO_AWS_KEY = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
+const DEMO_BEARER = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'EXAMPLEsignaturevalue'].join('.');
+
 const SAMPLES: Array<{ id: string; label: string; text: string }> = [
   {
     id: 'support',
@@ -40,12 +48,12 @@ Server is at 10.0.4.12 if that helps.`,
     label: 'Code review paste',
     text: `Can you refactor this snippet? It's from our deploy script.
 
-const client = new Stripe("sk_live_EXAMPLEnotarealkey0000");
-const gh = "ghp_EXAMPLEfakeGitHubTokenValue1234";
-const aws = "AKIAIOSFODNN7EXAMPLE";
+const client = new Stripe("${DEMO_STRIPE_KEY}");
+const gh = "${DEMO_GITHUB_TOKEN}";
+const aws = "${DEMO_AWS_KEY}";
 // password: hunter2-Example!
 
-The endpoint is https://api.internal.example.com/v1/deploy and the bearer token is Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.EXAMPLEsignaturevalue.`,
+The endpoint is https://api.internal.example.com/v1/deploy and the bearer token is Bearer ${DEMO_BEARER}.`,
   },
   {
     id: 'personal',

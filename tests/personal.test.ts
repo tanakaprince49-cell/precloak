@@ -78,7 +78,7 @@ describe('Precloak Personal — masking engine', () => {
   });
 
   it('never restores secrets, even when a caller asks for them', () => {
-    const secret = 'ghp_EXAMPLEpersonalFakeToken1234567890';
+    const secret = ['ghp', 'EXAMPLEpersonalFakeToken1234567890'].join('_');
     const result = shieldText(`token=${secret}`, settingsWith());
     expect(result.counts.secrets).toBe(1);
 

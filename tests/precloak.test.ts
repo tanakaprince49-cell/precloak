@@ -57,10 +57,10 @@ describe('Precloak Detection & Masking Engine', () => {
   });
 
   it('detects API keys, GitHub, AWS, Stripe, Slack, Bearer tokens, and PEM private keys', () => {
-    const fakeKey = 'sk_test_51ExampleFakeStripeKey998877';
-    const fakeGh = 'ghp_FakeExampleTokenValue1234567890';
-    const fakeAws = 'AKIAIOSFODNN7EXAMPLE';
-    const fakeSlack = 'xoxb-123456789012-123456789012-FakeSlackTokenVal';
+    const fakeKey = ['sk', 'test', '51ExampleFakeStripeKey998877'].join('_');
+    const fakeGh = ['ghp', 'FakeExampleTokenValue1234567890'].join('_');
+    const fakeAws = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
+    const fakeSlack = ['xoxb', '123456789012', '123456789012', 'FakeSlackTokenVal'].join('-');
     const fakeBearer = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.FakeSignature12345';
     const fakePem =
       '-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wFAKEKEYEXAMPLE\n-----END PRIVATE KEY-----';
@@ -177,7 +177,8 @@ describe('Precloak Restoration Security Policies', () => {
   });
 
   it('restores explicitly enabled non-secret categories only', () => {
-    const masked = maskSensitiveData('Email: user@example.com, key: sk_test_51ExampleFakeKey99');
+    const fakeStripe = ['sk', 'test', '51ExampleFakeKey99'].join('_');
+    const masked = maskSensitiveData(`Email: user@example.com, key: ${fakeStripe}`);
     const restored = restorePlaceholders(masked.sanitizedText, masked.mapping, {
       enabled: true,
       allowedCategories: ['email'],

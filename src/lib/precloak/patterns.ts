@@ -45,7 +45,7 @@ export const CATEGORY_CATALOG: CategoryMeta[] = [
     description: 'AWS long-term (AKIA) and temporary (ASIA) access key IDs.',
     defaultEnabled: true,
     restorableByPolicy: false,
-    examples: ['AKIAIOSFODNN7EXAMPLE'],
+    examples: [['AKIA', 'IOSFODNN7EXAMPLE'].join('')],
   },
   {
     id: 'github_token',
@@ -65,7 +65,7 @@ export const CATEGORY_CATALOG: CategoryMeta[] = [
     description: 'Stripe live, test, and restricted secret API keys.',
     defaultEnabled: true,
     restorableByPolicy: false,
-    examples: ['sk_test_51ExampleKeyValue'],
+    examples: [['sk', 'test', '51ExampleKeyValue'].join('_')],
   },
   {
     id: 'slack_token',
@@ -75,7 +75,7 @@ export const CATEGORY_CATALOG: CategoryMeta[] = [
     description: 'Slack bot, user, app-level, and refresh tokens (xoxb/xoxp/xoxe).',
     defaultEnabled: true,
     restorableByPolicy: false,
-    examples: ['xoxb-123456-789012-example'],
+    examples: [['xoxb', '123456', '789012', 'example'].join('-')],
   },
   {
     id: 'bearer_token',

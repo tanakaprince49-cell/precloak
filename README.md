@@ -60,6 +60,29 @@ Personal never writes to `localStorage` when the browser refuses it (sandboxed i
 
 ---
 
+## Precloak for your everyday AI chats (browser extension)
+
+Personal's web workspace protects what you paste into it. The **extension** closes the gap: it works inside the composer of the AI you already use, so masking happens without breaking your flow.
+
+```bash
+npm run build:extension   # → dist/extension + dist/precloak-extension-1.0.0.zip
+```
+
+Then `chrome://extensions` → Developer mode → **Load unpacked** → select `dist/extension`.
+
+Supported: ChatGPT · Claude · Gemini · Copilot · Grok · DeepSeek · Perplexity.
+
+How it behaves:
+
+1. You type normally. A small pill above the composer counts what *would* be masked.
+2. On send, sensitive values are rewritten to placeholders **inside the box**, then the send is re-issued — so the provider receives the masked message, not your data.
+3. As replies stream in, your real values are restored locally for the categories you allow. Secrets stay masked, always.
+4. Anything on your never-send list cancels the send instead of being masked.
+
+Full details, permission justifications, and publishing steps live in [`extension/README.md`](./extension/README.md) and [`extension/store-listing.md`](./extension/store-listing.md). The extension has **zero network access** — the built bundles contain no `fetch`, no `XMLHttpRequest`, and no `eval`.
+
+---
+
 ## How the request pipeline works
 
 ```text
@@ -145,7 +168,7 @@ Dry-run scan that never contacts an AI provider and never returns original detec
 ```bash
 curl -X POST http://localhost:3000/api/v1/scan \
   -H "Content-Type: application/json" \
-  -d '{"text": "Contact john@example.com with sk_test_51ExampleFakeKey"}'
+  -d '{"text": "Contact john@example.com, card 4111 1111 1111 1111"}'
 ```
 
 Response:

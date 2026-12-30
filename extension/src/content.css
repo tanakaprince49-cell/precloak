@@ -1,0 +1,14 @@
+/*
+ * Precloak's in-page UI renders inside a Shadow DOM, so this file only needs to
+ * make sure the host element can never inherit page styles or intercept clicks
+ * meant for the page.
+ */
+
+div[data-precloak-ui] {
+  all: initial;
+  position: fixed;
+  inset: auto;
+  z-index: 2147483000;
+  pointer-events: auto;
+  contain: layout style;
+}
