@@ -160,6 +160,13 @@ See `.env.example` for the complete list:
 
 ## API documentation
 
+A machine-readable OpenAPI 3.1 description lives in [`openapi.yaml`](./openapi.yaml) — import it into Postman, Insomnia, or any generator to get typed clients. A runnable, dependency-free integration example is in [`examples/saas-quickstart.mjs`](./examples/saas-quickstart.mjs):
+
+```bash
+PRECLOAK_MOCK_MODE=true PRECLOAK_API_KEY=demo_key_1234567890 npm run dev
+PRECLOAK_KEY=demo_key_1234567890 node examples/saas-quickstart.mjs
+```
+
 ### `GET /api/health`
 Reports gateway availability, active mode (`mock` or `upstream`), whether authentication is required, and streaming support status.
 

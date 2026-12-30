@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: Precloak Gateway API
+  version: 1.0.0
+  summary: Detect and mask sensitive data before it reaches an AI provider.
+  description: |
+    Precloak sits between your application and any OpenAI-compatible provider.
+
+    * `POST /api/v1/scan` — dry run. Detects and masks, contacts no provider, never
+      returns an original value. Use it to preview, log, or gate your own traffic.
+    * `POST /api/v1/chat/completions` — OpenAI-compatible proxy. Request content is
+      masked before it leaves your infrastructure; placeholders in the provider's
+      reply are restored only for the non-secret categories your policy allows.
+
+    **Hard invariants**
+
+    * Secrets (API keys, tokens, private keys, passwords, payment cards) are never
+      returned in a response body and are never restored.
+    * Only redacted metadata is recorded for analytics: categories, counts, timing.
+      Prompt text and matched values are not stored.
+    * Every response carries `X-Precloak-Request-Id`, `X-Precloak-Masked-Count`,
+      `X-Precloak-Processing-Time` and (for proxied calls) `X-Precloak-Mode`.
+
+    **Authentication** — `Authorization: Bearer pk_live_…`. Keys carry a scope:
+    `scan`, `chat`, or both.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:3000
+    description: Local development (mock provider, no AI credits spent)
+  - url: https://your-deployment.example.com
+    description: Your deployment
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Scan
+    description: Detect and mask without contacting an AI provider.
+  - name: Gateway
+    description: OpenAI-compatible privacy proxy with placeholder restoration.
+  - name: Meta
+    description: Non-sensitive service metadata.
+
+paths:
+  /api/v1/scan:
+    post:
+      tags: [Scan]
+      operationId: scanText
+      summary: Detect and mask sensitive values in text
+      description: |
+        Runs the deterministic detection engine over the supplied text and returns a
+        sanitized copy plus per-placeholder metadata. Original values are **never**
+        returned — not in the body, not in headers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanRequest'
+            examples:
+              customerNote:
+                summary: Support note with PII and a secret
+                value:
+                  text: >-
+                    Customer asked us to email kim@example.com or call +263 77 123 4567
+                    about the invoice. Their key is AKIAIOSFODNN7EXAMPLE.
+      responses:
+        '200':
+          description: Masked result
+          headers:
+            X-Precloak-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Precloak-Masked-Count: { $ref: '#/components/headers/MaskedCount' }
+            X-Precloak-Processing-Time: { $ref: '#/components/headers/ProcessingTime' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResponse'
+              examples:
+                masked:
+                  value:
+                    request_id: pc_87297ccf7772
+                    sanitized_text: >-
+                      Customer asked us to email [PC_EMAIL_1_639BE9] or call
+                      [PC_PHONE_1_89C503] about the invoice. Their key is
+                      [PC_AWS_KEY_1_745623].
+                    masked_count: 3
+                    unique_count: 3
+                    categories: [email, phone, aws_access_key]
+                    detections:
+                      - category: email
+                        placeholder: '[PC_EMAIL_1_639BE9]'
+                        rule_name: Email Address
+                        occurrences: 1
+                      - category: phone
+                        placeholder: '[PC_PHONE_1_89C503]'
+                        rule_name: Phone Number (International)
+                        occurrences: 1
+                      - category: aws_access_key
+                        placeholder: '[PC_AWS_KEY_1_745623]'
+                        rule_name: AWS Access Key ID
+                        occurrences: 1
+                    processing_time_ms: 0.61
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/chat/completions:
+    post:
+      tags: [Gateway]
+      operationId: createChatCompletion
+      summary: OpenAI-compatible chat completion with masking and restoration
+      description: |
+        Drop-in replacement for `POST /v1/chat/completions`: point your client's base
+        URL at this gateway and change nothing else.
+
+        The `messages` array is masked before being forwarded. Placeholders that come
+        back in the response are restored for `precloak.restore_categories`
+        (intersected with the operator policy). Secrets stay masked forever.
+
+        **Streaming is not supported** — `stream: true` returns `400`
+        `streaming_not_supported`, because placeholders must be resolved on complete
+        messages.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+            examples:
+              supportReply:
+                summary: Draft a customer reply without leaking the customer's data
+                value:
+                  model: gpt-4o-mini
+                  messages:
+                    - role: user
+                      content: >-
+                        Customer jane@acme.co.zw (+263 77 123 4567) says card
+                        4111 1111 1111 1111 was declined. Draft a short reply.
+                  precloak:
+                    restore_categories: [email, phone]
+      responses:
+        '200':
+          description: Provider reply, with allowed placeholders restored
+          headers:
+            X-Precloak-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Precloak-Masked-Count: { $ref: '#/components/headers/MaskedCount' }
+            X-Precloak-Processing-Time: { $ref: '#/components/headers/ProcessingTime' }
+            X-Precloak-Mode:
+              description: Where the reply came from.
+              schema:
+                type: string
+                enum: [mock, upstream]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+              examples:
+                restored:
+                  value:
+                    id: chatcmpl-precloak-01
+                    object: chat.completion
+                    created: 1767100000
+                    model: gpt-4o-mini
+                    choices:
+                      - index: 0
+                        finish_reason: stop
+                        message:
+                          role: assistant
+                          content: >-
+                            Thanks for flagging this. I've sent a replacement note to
+                            jane@acme.co.zw and will follow up on +263 77 123 4567.
+                            The card ending [PC_CARD_1_29BD63] is never stored here.
+                    precloak:
+                      request_id: pc_8e9a0ebaea04
+                      mode: mock
+                      masked_count: 3
+                      restored_count: 3
+                      skipped_restoration_count: 1
+                      categories_detected: [email, phone, payment_card]
+                      restored_categories: [email, phone]
+                      processing_time_ms: 5.29
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+
+  /api/health:
+    get:
+      tags: [Meta]
+      operationId: health
+      summary: Liveness and effective mode
+      security: []
+      responses:
+        '200':
+          description: Service status
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  status: { type: string, examples: [ok] }
+                  mode:
+                    type: string
+                    enum: [mock, upstream]
+                  version: { type: string }
+                  time: { type: string, format: date-time }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: pk_live_…
+      description: |
+        API key issued from the developer dashboard (`POST /api/keys`) or provided by
+        the operator via `PRECLOAK_API_KEY`. Keys are shown once, stored as SHA-256
+        digests, and can carry `scan` / `chat` scopes.
+
+  headers:
+    RequestId:
+      description: Correlation id for this call. Quote it in support requests.
+      schema: { type: string, examples: [pc_87297ccf7772] }
+    MaskedCount:
+      description: How many replacements were made before the request left Precloak.
+      schema: { type: integer, minimum: 0 }
+    ProcessingTime:
+      description: Gateway processing time (detection + masking + restoration).
+      schema: { type: string, examples: ['5.29ms'] }
+
+  responses:
+    BadRequest:
+      description: 'Validation error (bad body, oversized text, or `stream: true`)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            streaming:
+              value:
+                error:
+                  message: >-
+                    Streaming (stream=true) is not supported because placeholders must
+                    be evaluated on complete messages. Set stream=false and retry.
+                  type: invalid_request_error
+                  code: streaming_not_supported
+    Unauthorized:
+      description: Missing, malformed, or unknown API key
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Valid key without the required scope, or key revoked
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Rate limit exceeded for this key or IP
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UpstreamError:
+      description: Provider rejected the request or the upstream is unreachable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UpstreamTimeout:
+      description: Provider did not answer within the configured timeout
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    ScanRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 100000
+          description: Text to inspect. Capped at 100,000 characters.
+
+    Detection:
+      type: object
+      description: One protected value. The original is deliberately absent.
+      required: [category, placeholder, rule_name, occurrences]
+      properties:
+        category:
+          type: string
+          description: Detection category id.
+          examples: [email]
+        placeholder:
+          type: string
+          examples: ['[PC_EMAIL_1_639BE9]']
+        rule_name:
+          type: string
+          examples: [Email Address]
+        occurrences:
+          type: integer
+          minimum: 1
+
+    ScanResponse:
+      type: object
+      required: [request_id, sanitized_text, masked_count, unique_count, categories, detections]
+      properties:
+        request_id: { type: string, examples: [pc_87297ccf7772] }
+        sanitized_text:
+          type: string
+          description: Text with placeholders substituted. Safe to log or store.
+        masked_count: { type: integer, description: Total replacements. }
+        unique_count: { type: integer, description: Distinct values replaced. }
+        categories:
+          type: array
+          items: { type: string }
+          description: Sorted, de-duplicated category ids present in the text.
+        detections:
+          type: array
+          items: { $ref: '#/components/schemas/Detection' }
+        processing_time_ms: { type: number }
+
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant, tool]
+        content:
+          type: string
+          description: Masked by Precloak before forwarding. Tool-call payloads supported.
+
+    ChatCompletionRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model: { type: string, examples: [gpt-4o-mini] }
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        temperature: { type: number, minimum: 0, maximum: 2 }
+        max_tokens: { type: integer, minimum: 1 }
+        top_p: { type: number, minimum: 0, maximum: 1 }
+        stop: { type: array, items: { type: string } }
+        user: { type: string }
+        stream:
+          type: boolean
+          description: Must be `false` or omitted. `true` returns 400.
+        precloak:
+          type: object
+          description: Precloak-specific request options.
+          properties:
+            restore_categories:
+              type: array
+              items: { type: string }
+              description: |
+                Categories to restore in the reply. Intersected with the operator
+                policy; secret categories are ignored. Omit to use the operator's
+                default allowlist.
+              examples:
+                - [email, phone]
+
+    ChatCompletionResponse:
+      type: object
+      required: [id, object, model, choices]
+      properties:
+        id: { type: string }
+        object: { type: string, examples: [chat.completion] }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, message]
+            properties:
+              index: { type: integer }
+              finish_reason: { type: string, examples: [stop] }
+              message:
+                type: object
+                required: [role, content]
+                properties:
+                  role: { type: string, examples: [assistant] }
+                  content:
+                    type: string
+                    description: Allowed placeholders restored; secrets left masked.
+        usage:
+          type: object
+          additionalProperties: true
+        precloak:
+          type: object
+          description: Redacted telemetry for this call. Contains no prompt text and no values.
+          properties:
+            request_id: { type: string }
+            mode: { type: string, enum: [mock, upstream] }
+            masked_count: { type: integer }
+            restored_count: { type: integer }
+            skipped_restoration_count: { type: integer }
+            categories_detected: { type: array, items: { type: string } }
+            restored_categories: { type: array, items: { type: string } }
+            processing_time_ms: { type: number }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type]
+          properties:
+            message: { type: string }
+            type: { type: string, examples: [invalid_request_error] }
+            code: { type: string, examples: [validation_error] }
