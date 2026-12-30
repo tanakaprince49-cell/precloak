@@ -190,7 +190,7 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
       setScanResult(data as ScanResponse);
       onGatewayEvent();
     } catch {
-      setErrorMsg('Could not reach the DataVeil scan endpoint.');
+      setErrorMsg('Could not reach the Precloak scan endpoint.');
     } finally {
       setIsScanning(false);
     }
@@ -245,7 +245,7 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
 
       onGatewayEvent();
     } catch {
-      setErrorMsg('Could not reach the DataVeil chat completions endpoint.');
+      setErrorMsg('Could not reach the Precloak chat completions endpoint.');
     } finally {
       setIsSending(false);
     }
@@ -311,7 +311,7 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
             transition={{ duration: 0.42, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             className="max-w-xl text-[15.5px] leading-relaxed text-[#4B5E7B]"
           >
-            DataVeil intercepts keys, tokens, passwords, and personal data with deterministic
+            Precloak intercepts keys, tokens, passwords, and personal data with deterministic
             pattern matching before anything reaches your{' '}
             {config?.mockMode === false ? 'upstream AI provider' : 'local mock gateway'}.
           </motion.p>
@@ -371,7 +371,7 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
             >
               <img
                 src={FROSTED_VEIL_LOGO}
-                alt="DataVeil optical prism mark"
+                alt="Precloak optical prism mark"
                 referrerPolicy="no-referrer"
                 className="h-full w-full rounded-[26px] object-cover"
               />

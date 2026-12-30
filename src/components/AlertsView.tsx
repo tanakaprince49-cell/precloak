@@ -190,7 +190,7 @@ export function AlertsView({
             Webhook alerts
           </h1>
           <p className="mt-1.5 text-sm text-[#526480]">
-            Instant HMAC-signed alerts whenever DataVeil intercepts high-severity secrets.
+            Instant HMAC-signed alerts whenever Precloak intercepts high-severity secrets.
           </p>
         </div>
         <AnimatePresence>

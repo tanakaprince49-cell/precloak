@@ -99,7 +99,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
             className="max-w-[520px] text-[16px] leading-[1.65] text-[#526077] sm:text-[17px]"
           >
             Keep using ChatGPT, Claude, Gemini, and LLM APIs without exposing secrets or personal
-            data. DataVeil masks sensitive values before they leave, and restores only what you
+            data. Precloak masks sensitive values before they leave, and restores only what you
             approve.
           </motion.p>
 
@@ -203,7 +203,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
 
             <div className="flex flex-1 flex-col p-7">
               <h3 className="font-display text-[21px] font-semibold tracking-[-0.03em] text-[#0A1120]">
-                DataVeil Personal
+                Precloak Personal
               </h3>
               <p className="mt-2 text-[14px] leading-[1.6] text-[#526077]">
                 Local browser protection for ChatGPT and Claude. Scan, preview, mask, and restore
@@ -258,7 +258,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
 
             <div className="flex flex-1 flex-col p-7">
               <h3 className="font-display text-[21px] font-semibold tracking-[-0.03em] text-[#0A1120]">
-                DataVeil for Developers
+                Precloak for Developers
               </h3>
               <p className="mt-2 text-[14px] leading-[1.6] text-[#526077]">
                 An OpenAI compatible API gateway and TypeScript SDK for SaaS apps, chatbots, and

@@ -375,13 +375,13 @@ export function OverviewView({
             Transparent boundaries
           </h2>
           <p className="text-xs leading-relaxed text-[#526480]">
-            DataVeil uses deterministic regex and rules rather than AI models. It lowers accidental
+            Precloak uses deterministic regex and rules rather than AI models. It lowers accidental
             exposure without pretending to catch every possible secret.
           </p>
           <div className="space-y-2 pt-1 text-xs text-[#3A5173]">
             <p className="lg-well rounded-xl px-3 py-2">Regex rules can miss novel secret formats.</p>
             <p className="lg-well rounded-xl px-3 py-2">Streaming (<code className="font-mono">stream=true</code>) is blocked in MVP.</p>
-            <p className="lg-well rounded-xl px-3 py-2">Only traffic routed through DataVeil is protected.</p>
+            <p className="lg-well rounded-xl px-3 py-2">Only traffic routed through Precloak is protected.</p>
           </div>
         </motion.section>
       </div>

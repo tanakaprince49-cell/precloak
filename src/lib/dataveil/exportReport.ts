@@ -75,7 +75,7 @@ export function buildAuditCsv(events: ActivityEvent[], options: ExportOptions): 
   const lines: string[] = [];
 
   if (options.scope === 'summary' || options.scope === 'combined') {
-    lines.push('# DataVeil Sanitization Summary Report');
+    lines.push('# Precloak Sanitization Summary Report');
     lines.push(['Metric', 'Value'].map(safeCsvCell).join(','));
     lines.push(['Generated At', new Date().toISOString()].map(safeCsvCell).join(','));
     lines.push(['Privacy Attestation', 'Zero raw prompts or detected values included'].map(safeCsvCell).join(','));
@@ -187,7 +187,7 @@ export function downloadAuditPdfReport(
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
-  doc.text('DataVeil', margin, 40);
+  doc.text('Precloak', margin, 40);
 
   doc.setTextColor(219, 234, 254);
   doc.setFont('helvetica', 'normal');
@@ -396,5 +396,5 @@ export function downloadAuditPdfReport(
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
-  doc.save(`dataveil-${options.scope}-report-${stamp}.pdf`);
+  doc.save(`precloak-${options.scope}-report-${stamp}.pdf`);
 }

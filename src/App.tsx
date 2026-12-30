@@ -270,7 +270,7 @@ export default function App() {
                 />
                 <motion.img
                   src={FROSTED_VEIL_LOGO}
-                  alt="DataVeil logo"
+                  alt="Precloak logo"
                   referrerPolicy="no-referrer"
                   whileHover={{ rotate: 8, scale: 1.1 }}
                   whileTap={{ scale: 0.94 }}
@@ -279,7 +279,7 @@ export default function App() {
                 />
               </span>
               <span className="font-display bg-gradient-to-r from-[#0A1120] via-[#1E3A8A] to-[#0284C7] bg-clip-text text-[25px] font-bold tracking-[-0.045em] text-transparent sm:text-[30px]">
-                DataVeil
+                Precloak
               </span>
             </button>
 

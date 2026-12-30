@@ -47,7 +47,7 @@ export function ExportReportModal({ open, onClose, events, stats }: ExportReport
     if (format === 'csv') {
       const csv = buildAuditCsv(events, { scope, includeDemo: false });
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      triggerBrowserDownload(blob, `dataveil-${scope}-report-${stamp}.csv`);
+      triggerBrowserDownload(blob, `precloak-${scope}-report-${stamp}.csv`);
       setDownloadedMsg(`CSV downloaded (${previewSummary.totalRequests} records)`);
     } else {
       downloadAuditPdfReport(events, stats, { scope, includeDemo: false });
