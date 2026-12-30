@@ -36,7 +36,7 @@ import type {
 } from '../lib/dataveil/types.ts';
 import { HighlightedText } from './HighlightedText.tsx';
 
-const FROSTED_VEIL_LOGO = '/src/assets/images/logo_frosted_veil_1798617845628.jpg';
+const FROSTED_VEIL_LOGO = '/favicon.png';
 
 interface PlaygroundViewProps {
   config: PublicGatewayConfig | null;

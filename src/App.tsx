@@ -34,7 +34,7 @@ import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/dataveil/
 
 type NavTab = 'home' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
 
-const FROSTED_VEIL_LOGO = '/src/assets/images/logo_frosted_veil_1798617845628.jpg';
+const FROSTED_VEIL_LOGO = '/favicon.png';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
   { id: 'home', label: 'Home', icon: Home },
@@ -275,7 +275,7 @@ export default function App() {
                   whileHover={{ rotate: 8, scale: 1.1 }}
                   whileTap={{ scale: 0.94 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 20 }}
-                  className="header-logo-float relative z-10 h-12 w-12 rounded-2xl object-cover ring-2 ring-white/95 shadow-[0_10px_28px_-8px_rgba(37,99,235,0.55)] sm:h-[54px] sm:w-[54px]"
+                  className="header-logo-float relative z-10 h-12 w-12 object-contain drop-shadow-[0_10px_20px_rgba(37,99,235,0.4)] sm:h-[54px] sm:w-[54px]"
                 />
               </span>
               <span className="font-display bg-gradient-to-r from-[#0A1120] via-[#1E3A8A] to-[#0284C7] bg-clip-text text-[25px] font-bold tracking-[-0.045em] text-transparent sm:text-[30px]">
