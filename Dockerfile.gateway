@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1
+#
+# Precloak gateway + customer portal — production image.
+#
+# One container serves both halves of the product: the Express API under /api/*
+# and the built React portal (dashboard, API keys, logs, billing) from dist/.
+#
+#   docker build -f Dockerfile.gateway -t precloak-gateway .
+#   docker run -d --name precloak -p 3000:3000 \
+#     -e PRECLOAK_API_KEY=$(openssl rand -hex 32) \
+#     -e UPSTREAM_BASE_URL=https://api.openai.com/v1 \
+#     -e UPSTREAM_API_KEY=sk-... \
+#     -e PRECLOAK_RESTORE_CATEGORIES=email,phone \
+#     precloak-gateway
+#
+# Run exactly ONE replica: accounts, sessions and credit balances live in the
+# process (see INSTALL.md → "State and scaling"). A load balancer with two
+# instances will hand out sessions that the other instance cannot see.
+
+FROM node:22-slim AS build
+WORKDIR /app
+ENV NODE_ENV=development
+
+# Dependencies first so edits to source do not invalidate the install layer.
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --legacy-peer-deps --no-audit --no-fund
+
+COPY . .
+# Builds the SPA into dist/. server.ts serves dist/ when NODE_ENV=production.
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/src ./src
+COPY --from=build /app/server.ts ./server.ts
+COPY --from=build /app/serverApp.ts ./serverApp.ts
+COPY --from=build /app/tsconfig.json ./tsconfig.json
+COPY --from=build /app/api ./api
+
+# tsx runs the TypeScript entry point directly; it is a runtime dependency of
+# this image even though package.json lists it under devDependencies, so the
+# prune above would drop it. Keep it.
+RUN npm install --no-save --no-audit --no-fund tsx@^4.21.0
+
+# Unprivileged user that ships with the Node image.
+USER node
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["npm", "start"]

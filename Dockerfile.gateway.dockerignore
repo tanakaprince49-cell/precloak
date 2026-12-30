@@ -1,0 +1,12 @@
+# Build context for Dockerfile.gateway.
+# Dockerfile (the MCP connector image) keeps its own, much smaller context.
+node_modules
+dist
+.git
+.github
+extension
+coverage
+*.log
+.env
+.env.*
+!.env.example

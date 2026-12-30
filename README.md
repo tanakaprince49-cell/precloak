@@ -379,9 +379,22 @@ npm test
 
 ## Production build & deployment
 
+**Full instructions — local, container, Node host, Vercel, and how to wire it into your SaaS — are in [`INSTALL.md`](./INSTALL.md).**
+
 ```bash
-npm run build
-NODE_ENV=production npm start
+npm run build                          # portal → dist/
+NODE_ENV=production npm start          # one process: /api/* + the portal
 ```
 
-Configure `PRECLOAK_API_KEY`, `UPSTREAM_BASE_URL`, `UPSTREAM_API_KEY`, and `PRECLOAK_RESTORE_CATEGORIES` as server-side environment variables or platform secrets.
+Or the container, which is the recommended path for a real product:
+
+```bash
+docker build -f Dockerfile.gateway -t precloak-gateway .
+docker run -d -p 3000:3000 \
+  -e UPSTREAM_BASE_URL=https://api.openai.com/v1 \
+  -e UPSTREAM_API_KEY=sk-... \
+  -e PRECLOAK_RESTORE_CATEGORIES=email,phone \
+  precloak-gateway
+```
+
+Configure `PRECLOAK_API_KEY`, `UPSTREAM_BASE_URL`, `UPSTREAM_API_KEY`, and `PRECLOAK_RESTORE_CATEGORIES` as server-side environment variables or platform secrets. Accounts, credits and keys are held in process memory, so run **one replica** and put TLS in front of it (`Dockerfile` is the separate MCP connector image).
