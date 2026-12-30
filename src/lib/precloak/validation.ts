@@ -10,6 +10,7 @@ export const DETECTION_CATEGORY_VALUES = [
   'private_key',
   'password',
   'bearer_token',
+  'payment_card',
   'email',
   'phone',
   'person_name',

@@ -38,7 +38,8 @@ function collectRuleMatches(
   text: string,
   regex: RegExp,
   meta: Pick<InternalMatchSpan, 'category' | 'ruleName' | 'priority'>,
-  captureGroup = 0
+  captureGroup = 0,
+  validate?: (value: string) => boolean
 ): InternalMatchSpan[] {
   const results: InternalMatchSpan[] = [];
   const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
@@ -78,6 +79,10 @@ function collectRuleMatches(
       if (digitCount < 7 || digitCount > 15) {
         continue;
       }
+    }
+
+    if (validate && !validate(value)) {
+      continue;
     }
 
     results.push({
@@ -149,7 +154,8 @@ export function detectSensitiveData(
         ruleName: rule.name,
         priority: rule.priority,
       },
-      rule.captureGroup ?? 0
+      rule.captureGroup ?? 0,
+      rule.validate
     );
     allMatches.push(...matches);
   }

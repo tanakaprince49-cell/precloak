@@ -19,6 +19,7 @@ export const SECRET_CATEGORIES: ReadonlySet<DetectionCategory> = new Set<SecretC
   'private_key',
   'password',
   'bearer_token',
+  'payment_card',
 ]);
 
 export function isSecretCategory(category: DetectionCategory): boolean {
@@ -108,6 +109,17 @@ export const CATEGORY_CATALOG: CategoryMeta[] = [
     examples: ['password: "example-value"'],
   },
 
+  {
+    id: 'payment_card',
+    label: 'Payment Card Numbers',
+    group: 'secret',
+    tokenLabel: 'CARD',
+    description: 'Card numbers with 13-19 digits, confirmed by a Luhn checksum.',
+    defaultEnabled: true,
+    restorableByPolicy: false,
+    examples: ['4111 1111 1111 1111'],
+  },
+
   // Personal Information
   {
     id: 'email',
@@ -192,7 +204,32 @@ export interface BuiltInRuleDef {
   priority: number;
   /** Group index to extract as the sensitive value (0 = full match). */
   captureGroup?: number;
+  /** Optional post-match check for rules a regex alone cannot decide. */
+  validate?: (value: string) => boolean;
   regex: RegExp;
+}
+
+/**
+ * Luhn checksum. Used to keep ordinary long digit strings (order numbers,
+ * tracking numbers) out of the card category while catching real card numbers
+ * written with or without separators.
+ */
+export function passesLuhn(value: string): boolean {
+  const digits = value.replace(/\D/g, '');
+  if (digits.length < 13 || digits.length > 19) return false;
+
+  let sum = 0;
+  let double = false;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    let digit = digits.charCodeAt(i) - 48;
+    if (double) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    double = !double;
+  }
+  return sum % 10 === 0;
 }
 
 /**
@@ -235,6 +272,14 @@ export const BUILT_IN_RULES: BuiltInRuleDef[] = [
     category: 'slack_token',
     priority: 95,
     regex: /\bxox(?:b|p|a|r|s|e)-[A-Za-z0-9-]{10,200}\b/g,
+  },
+
+  {
+    name: 'Payment Card Number (Luhn-valid)',
+    category: 'payment_card',
+    priority: 90,
+    validate: passesLuhn,
+    regex: /\b\d(?:[ -]?\d){12,18}\b/g,
   },
 
   // 3. Bearer / JWT tokens

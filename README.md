@@ -60,26 +60,41 @@ Personal never writes to `localStorage` when the browser refuses it (sandboxed i
 
 ---
 
-## Precloak for your everyday AI chats (browser extension)
+## Precloak inside the AI apps you already use (connectors)
 
-Personal's web workspace protects what you paste into it. The **extension** closes the gap: it works inside the composer of the AI you already use, so masking happens without breaking your flow.
+Add Precloak to Claude or ChatGPT as a **remote MCP connector** — one HTTPS URL, no install, and it
+appears in the Claude apps on iOS and Android after your next sign-in.
 
 ```bash
-npm run build:extension   # → dist/extension + dist/precloak-extension-1.0.0.zip
+PRECLOAK_MCP_TOKEN=$(openssl rand -hex 32) npm run mcp   # → http://localhost:8787
 ```
 
-Then `chrome://extensions` → Developer mode → **Load unpacked** → select `dist/extension`.
+Deploy it (Render blueprint + Dockerfile included), then add `https://your-host/mcp` as a custom
+connector with the token in an `Authorization: Bearer …` header. Step-by-step, per-app behaviour,
+and the security model: [`mcp/README.md`](./mcp/README.md).
 
-Supported: ChatGPT · Claude · Gemini · Copilot · Grok · DeepSeek · Perplexity.
+Precloak appears to the model as four read-only tools:
 
-How it behaves:
+| Tool | What the model gets |
+|---|---|
+| `precloak_scan_text` | What is sensitive in a piece of text — categories, counts, placeholders. Never the values. |
+| `precloak_redact_text` | A sanitised copy to work with: `[PC_EMAIL_1_574D4E]`, realistic surrogates, or `[REDACTED]`. |
+| `precloak_safe_to_send` | A yes/no gate before anything goes outward, plus which forbidden phrases were hit. |
+| `precloak_policy` | The active policy: style, covered categories, count of your custom terms. |
 
-1. You type normally. A small pill above the composer counts what *would* be masked.
-2. On send, sensitive values are rewritten to placeholders **inside the box**, then the send is re-issued — so the provider receives the masked message, not your data.
-3. As replies stream in, your real values are restored locally for the categories you allow. Secrets stay masked, always.
-4. Anything on your never-send list cancels the send instead of being masked.
+**What a connector cannot do:** it is a tool the model calls, not a keyboard filter. It never sees
+the draft you typed into the vendor's app before you send it, so it cannot retroactively scrub a
+prompt you already wrote. Precloak-the-connector protects what the AI *writes and sends*, and gives
+you a redaction workspace inside the chat. ChatGPT also cannot add custom MCP servers on mobile at
+all (web only); Claude's connectors do reach the phone apps.
 
-Full details, permission justifications, and publishing steps live in [`extension/README.md`](./extension/README.md) and [`extension/store-listing.md`](./extension/store-listing.md). The extension has **zero network access** — the built bundles contain no `fetch`, no `XMLHttpRequest`, and no `eval`.
+For masking *before send* there are two paths that do intercept: the **Personal workspace** (paste
+once, mask, work in placeholders, restore locally) and the **gateway** (route API traffic through
+`/v1/chat/completions` so the provider only ever receives placeholders).
+
+An optional Manifest V3 extension for in-composer masking on the web also lives in
+[`extension/`](./extension/README.md) — same engine, zero network access — for people who want the
+browser flow as well.
 
 ---
 
@@ -244,6 +259,7 @@ const scan = await cloak.scan('My email is john@example.com');
 - Authorization Bearer & JWT tokens (`bearer_token`)
 - Provider API keys and labelled API key expressions (`api_key`)
 - Labelled password expressions (`password`)
+- Payment card numbers, confirmed with a Luhn checksum (`payment_card`)
 
 **Personal information (restoration opt-in):**
 - Email addresses (`email`)
@@ -273,7 +289,8 @@ npm test
 - **Non-streaming only:** `stream=true` is explicitly rejected in this MVP.
 - **In-memory state:** Custom rules and safe activity logs reset on server restart (no database in MVP).
 - **Gateway boundary:** Only requests routed through Precloak receive protection.
-- **Personal is per-tab:** it protects what you paste into it. It is not a browser extension yet, so it cannot intercept a chat box automatically.
+- **Connectors are model-invoked:** Precloak-as-connector protects what the AI writes and sends, gate-keeps outbound actions, and redacts on request — it cannot intercept the message you type before you send it. ChatGPT additionally cannot add custom MCP servers on mobile at all (web only).
+- **Card detection is checksum-based:** a card number mangled by OCR or with a transcription error will not match, and a rare non-card digit string can pass Luhn.
 - **Surrogates are stand-ins, not anonymisation:** a model may still infer facts from surrounding context, and restoration is only as trustworthy as the place you paste the result.
 - Always test custom rules and integrations before using in production.
 

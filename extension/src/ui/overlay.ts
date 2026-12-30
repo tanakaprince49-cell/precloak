@@ -6,6 +6,8 @@
  * our own labels.
  */
 
+import { isSecretCategory } from '../../../src/lib/precloak/patterns.ts';
+import type { DetectionCategory } from '../../../src/lib/precloak/types.ts';
 import { el } from './dom.ts';
 
 export type OverlayStatus = 'idle' | 'clean' | 'armed' | 'blocked' | 'sending';
@@ -230,7 +232,7 @@ export function createOverlay(handlers: OverlayHandlers, initialState: OverlaySt
     list.textContent = '';
     if (state.detections.length > 0) {
       for (const detection of state.detections.slice(0, 12)) {
-        const secret = ['api_key', 'github_token', 'aws_access_key', 'stripe_key', 'slack_token', 'private_key', 'password', 'bearer_token'].includes(detection.category);
+        const secret = isSecretCategory(detection.category as DetectionCategory);
         const value = el('span', { class: 'val', text: '••••••••' });
         const reveal = el('button', { class: 'iconbtn', type: 'button', html: ICONS.eye, title: 'Reveal' });
         reveal.addEventListener('click', (event) => {

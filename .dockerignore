@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.github
+extension
+public
+src/components
+src/pages
+tests
+*.log
+.env
+.env.*
+!.env.example

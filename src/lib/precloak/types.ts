@@ -13,7 +13,8 @@ export type SecretCategory =
   | 'slack_token'
   | 'private_key'
   | 'password'
-  | 'bearer_token';
+  | 'bearer_token'
+  | 'payment_card';
 
 export type PersonalCategory =
   | 'email'
