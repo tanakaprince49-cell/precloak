@@ -29,7 +29,7 @@ import {
   type PublicGatewayConfig,
   type RestorationPolicy,
   type SecretCategory,
-} from './src/lib/dataveil/index.ts';
+} from './src/lib/precloak/index.ts';
 
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB strict MVP request limit
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -44,10 +44,10 @@ export interface GatewayRuntimeOptions {
 }
 
 function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
-  const apiKey = (overrides?.apiKey ?? process.env.DATAVEIL_API_KEY ?? '').trim();
+  const apiKey = (overrides?.apiKey ?? process.env.PRECLOAK_API_KEY ?? '').trim();
   const upstreamBaseUrl = (overrides?.upstreamBaseUrl ?? process.env.UPSTREAM_BASE_URL ?? '').trim();
   const upstreamApiKey = (overrides?.upstreamApiKey ?? process.env.UPSTREAM_API_KEY ?? '').trim();
-  const envMockFlag = (process.env.DATAVEIL_MOCK_MODE ?? '').trim().toLowerCase();
+  const envMockFlag = (process.env.PRECLOAK_MOCK_MODE ?? '').trim().toLowerCase();
 
   const mockMode =
     overrides?.mockMode !== undefined
@@ -57,7 +57,7 @@ function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
   const restoreCategories =
     overrides?.restoreCategories !== undefined
       ? overrides.restoreCategories.filter((c) => !isSecretCategory(c))
-      : parseEnvRestoreCategories(process.env.DATAVEIL_RESTORE_CATEGORIES);
+      : parseEnvRestoreCategories(process.env.PRECLOAK_RESTORE_CATEGORIES);
 
   const parsedTimeout = Number(process.env.UPSTREAM_TIMEOUT_MS);
   const upstreamTimeoutMs =
@@ -99,7 +99,7 @@ function extractBearerOrApiKey(req: Request): string {
 }
 
 function makeRequestId(): string {
-  return `dv_${crypto.randomBytes(6).toString('hex')}`;
+  return `pc_${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function elapsedMs(startNs: bigint): number {
@@ -108,10 +108,10 @@ function elapsedMs(startNs: bigint): number {
 }
 
 /**
- * Builds the Express application for DataVeil's API gateway.
+ * Builds the Express application for Precloak's API gateway.
  * Exported as a factory so automated tests can mount isolated instances.
  */
-export function createDataVeilApp(options?: GatewayRuntimeOptions) {
+export function createPrecloakApp(options?: GatewayRuntimeOptions) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -163,7 +163,7 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
     if (!provided || !timingSafeEqualToken(provided, cfg.apiKey)) {
       res.status(401).json({
         error: {
-          message: 'Invalid or missing DataVeil API key.',
+          message: 'Invalid or missing Precloak API key.',
           type: 'authentication_error',
           code: 'unauthorized',
         },
@@ -179,7 +179,7 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
     const cfg = readRuntimeConfig(options);
     res.json({
       status: 'ok',
-      service: 'dataveil-gateway',
+      service: 'precloak-gateway',
       mode: cfg.mockMode ? 'mock' : 'upstream',
       auth_required: Boolean(cfg.apiKey),
       streaming_supported: false,
@@ -217,9 +217,9 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
     const parsed = scanRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       const duration = elapsedMs(startNs);
-      res.setHeader('X-DataVeil-Request-Id', requestId);
-      res.setHeader('X-DataVeil-Masked-Count', '0');
-      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.setHeader('X-Precloak-Request-Id', requestId);
+      res.setHeader('X-Precloak-Masked-Count', '0');
+      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
       res.status(400).json({
         error: {
           message: parsed.error.issues[0]?.message ?? 'Invalid scan request.',
@@ -258,10 +258,10 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
       });
     }
 
-    res.setHeader('X-DataVeil-Request-Id', requestId);
-    res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
-    res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
-    res.setHeader('X-DataVeil-Mode', 'scan');
+    res.setHeader('X-Precloak-Request-Id', requestId);
+    res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
+    res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
+    res.setHeader('X-Precloak-Mode', 'scan');
 
     res.json({
       request_id: requestId,
@@ -294,9 +294,9 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
     const parsed = chatCompletionRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       const duration = elapsedMs(startNs);
-      res.setHeader('X-DataVeil-Request-Id', requestId);
-      res.setHeader('X-DataVeil-Masked-Count', '0');
-      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.setHeader('X-Precloak-Request-Id', requestId);
+      res.setHeader('X-Precloak-Masked-Count', '0');
+      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
       res.status(400).json({
         error: {
           message: parsed.error.issues[0]?.message ?? 'Invalid chat completion request.',
@@ -325,13 +325,13 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
         httpStatus: 400,
         note: 'Streaming request rejected (non-streaming MVP)',
       });
-      res.setHeader('X-DataVeil-Request-Id', requestId);
-      res.setHeader('X-DataVeil-Masked-Count', '0');
-      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.setHeader('X-Precloak-Request-Id', requestId);
+      res.setHeader('X-Precloak-Masked-Count', '0');
+      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
       res.status(400).json({
         error: {
           message:
-            'Streaming (stream=true) is not supported in the DataVeil MVP because placeholders must be evaluated on complete messages. Set stream=false and retry.',
+            'Streaming (stream=true) is not supported in the Precloak MVP because placeholders must be evaluated on complete messages. Set stream=false and retry.',
           type: 'invalid_request_error',
           code: 'streaming_not_supported',
         },
@@ -344,15 +344,15 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
 
     // Compute restoration allowlist: secrets are always stripped.
     // In upstream mode, callers may only narrow (intersect) operator policy.
-    // In mock mode, allow non-secret interactive testing via dataveil.restore_categories.
-    const requestedRestore = (requestBody.dataveil?.restore_categories ?? []).filter(
+    // In mock mode, allow non-secret interactive testing via precloak.restore_categories.
+    const requestedRestore = (requestBody.precloak?.restore_categories ?? []).filter(
       (c) => !isSecretCategory(c)
     );
 
     let effectiveAllowed: DetectionCategory[];
-    if (cfg.mockMode && requestBody.dataveil?.restore_categories !== undefined) {
+    if (cfg.mockMode && requestBody.precloak?.restore_categories !== undefined) {
       effectiveAllowed = requestedRestore;
-    } else if (requestBody.dataveil?.restore_categories !== undefined) {
+    } else if (requestBody.precloak?.restore_categories !== undefined) {
       const operatorSet = new Set(cfg.restoreCategories);
       effectiveAllowed = requestedRestore.filter((c) => operatorSet.has(c));
     } else {
@@ -373,7 +373,7 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
       if (cfg.mockMode) {
         const mockRun = runMockProvider({
           ...sanitizedRequest,
-          dataveil: requestBody.dataveil,
+          precloak: requestBody.precloak,
         });
         rawProviderResponse = mockRun.response;
         mockReceivedPreview = mockRun.receivedPreview;
@@ -443,9 +443,9 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
               httpStatus: upstreamRes.status,
               note: `Upstream returned HTTP ${upstreamRes.status}`,
             });
-            res.setHeader('X-DataVeil-Request-Id', requestId);
-            res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
-            res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+            res.setHeader('X-Precloak-Request-Id', requestId);
+            res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
+            res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
             res.status(upstreamRes.status).json({
               error: {
                 message: `Upstream provider returned HTTP ${upstreamRes.status}.`,
@@ -500,14 +500,14 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
         });
       }
 
-      res.setHeader('X-DataVeil-Request-Id', requestId);
-      res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
-      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
-      res.setHeader('X-DataVeil-Mode', cfg.mockMode ? 'mock' : 'upstream');
+      res.setHeader('X-Precloak-Request-Id', requestId);
+      res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
+      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
+      res.setHeader('X-Precloak-Mode', cfg.mockMode ? 'mock' : 'upstream');
 
       res.json({
         ...restoredResponse,
-        dataveil: {
+        precloak: {
           request_id: requestId,
           mode: cfg.mockMode ? 'mock' : 'upstream',
           masked_count: maskResult.maskedCount,
@@ -541,9 +541,9 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
         note: isTimeout ? 'Upstream request timed out' : 'Upstream gateway error',
       });
 
-      res.setHeader('X-DataVeil-Request-Id', requestId);
-      res.setHeader('X-DataVeil-Masked-Count', String(maskResult.maskedCount));
-      res.setHeader('X-DataVeil-Processing-Time', `${duration}ms`);
+      res.setHeader('X-Precloak-Request-Id', requestId);
+      res.setHeader('X-Precloak-Masked-Count', String(maskResult.maskedCount));
+      res.setHeader('X-Precloak-Processing-Time', `${duration}ms`);
       res.status(isTimeout ? 504 : 502).json({
         error: {
           message: isTimeout
@@ -854,7 +854,7 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
     const sampleCats: DetectionCategory[] = ['stripe_key', 'api_key'];
     const severity = classifySeverity(sampleCats) ?? 'critical';
     const payload = buildAlertPayload({
-      event: 'dataveil.test_alert',
+      event: 'precloak.test_alert',
       requestId: makeRequestId(),
       severity,
       mode: 'test',
@@ -869,7 +869,7 @@ export function createDataVeilApp(options?: GatewayRuntimeOptions) {
 
   // Final catch-all error handler (never expose internal stack traces)
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[dataveil] unhandled server error:', err.name);
+    console.error('[precloak] unhandled server error:', err.name);
     if (!res.headersSent) {
       res.status(500).json({
         error: {

@@ -58,7 +58,7 @@ export const chatCompletionRequestSchema = z.object({
   stream: z.boolean().optional(),
   tools: z.array(z.record(z.string(), z.unknown())).max(32).optional(),
   tool_choice: z.unknown().optional(),
-  dataveil: z
+  precloak: z
     .object({
       restore_categories: z.array(detectionCategorySchema).max(20).optional(),
       echo_sanitized: z.boolean().optional(),

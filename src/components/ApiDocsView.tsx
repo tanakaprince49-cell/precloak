@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Lock } from 'lucide-react';
-import type { PublicGatewayConfig } from '../lib/dataveil/types.ts';
+import type { PublicGatewayConfig } from '../lib/precloak/types.ts';
 
 interface ApiDocsViewProps {
   config: PublicGatewayConfig | null;
@@ -12,25 +12,25 @@ export function ApiDocsView({ config }: ApiDocsViewProps) {
 
   const curlScan = `curl -X POST ${origin}/api/v1/scan \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer YOUR_DATAVEIL_API_KEY" \\
+  -H "Authorization: Bearer YOUR_PRECLOAK_API_KEY" \\
   -d '{"text": "<your input text>"}'`;
 
   const curlChat = `curl -X POST ${origin}/api/v1/chat/completions \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer YOUR_DATAVEIL_API_KEY" \\
+  -H "Authorization: Bearer YOUR_PRECLOAK_API_KEY" \\
   -d '{
-    "model": "dataveil-mock-1",
+    "model": "precloak-mock-1",
     "messages": [{"role": "user", "content": "<your message>"}]
   }'`;
 
-  const sdkSnippet = `import { DataVeil } from "./sdk/dataveil";
+  const sdkSnippet = `import { Precloak } from "./sdk/precloak";
 
-const veil = new DataVeil({
-  baseURL: process.env.DATAVEIL_URL!,
-  apiKey: process.env.DATAVEIL_API_KEY!,
+const cloak = new Precloak({
+  baseURL: process.env.PRECLOAK_URL!,
+  apiKey: process.env.PRECLOAK_API_KEY!,
 });
 
-const result = await veil.chat.completions.create({
+const result = await cloak.chat.completions.create({
   model: "your-model",
   messages: [{ role: "user", content: userMessage }],
 });
@@ -40,10 +40,10 @@ console.log(result._headers);`;
 
   const envBlock = `UPSTREAM_BASE_URL=
 UPSTREAM_API_KEY=
-DATAVEIL_API_KEY=
-DATAVEIL_RESTORE_CATEGORIES=
-DATAVEIL_ALERT_WEBHOOK_URL=
-DATAVEIL_ALERT_WEBHOOK_SECRET=`;
+PRECLOAK_API_KEY=
+PRECLOAK_RESTORE_CATEGORIES=
+PRECLOAK_ALERT_WEBHOOK_URL=
+PRECLOAK_ALERT_WEBHOOK_SECRET=`;
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -99,7 +99,7 @@ DATAVEIL_ALERT_WEBHOOK_SECRET=`;
         <span>
           Upstream provider keys stay strictly server-side via environment variables. Auth is currently{' '}
           <strong className="font-semibold text-[#0B1528]">
-            {config?.authRequired ? 'enforced via DATAVEIL_API_KEY' : 'open for local preview'}
+            {config?.authRequired ? 'enforced via PRECLOAK_API_KEY' : 'open for local preview'}
           </strong>
           .
         </span>
@@ -137,7 +137,7 @@ DATAVEIL_ALERT_WEBHOOK_SECRET=`;
       </div>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('sdk-ts', 'TypeScript SDK (sdk/dataveil.ts)', sdkSnippet)}
+        {renderCodeBlock('sdk-ts', 'TypeScript SDK (sdk/precloak.ts)', sdkSnippet)}
         {renderCodeBlock('env-vars', 'Environment variables (.env)', envBlock)}
       </div>
     </div>

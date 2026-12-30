@@ -58,7 +58,7 @@ export function sanitizeChatRequest(
     return next;
   });
 
-  // Never forward internal DataVeil control metadata to an external upstream provider
+  // Never forward internal Precloak control metadata to an external upstream provider
   const sanitizedRequest: ChatCompletionRequest = {
     model: request.model,
     messages: sanitizedMessages,

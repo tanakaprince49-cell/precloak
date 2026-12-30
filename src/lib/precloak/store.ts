@@ -18,7 +18,7 @@ const MAX_ACTIVITY_EVENTS = 250;
  * - Clearly tags seeded demo entries with `isDemo: true` so the UI never
  *   misrepresents demo metrics as production usage.
  */
-class DataVeilStore {
+class PrecloakStore {
   private policy: DetectionPolicyConfig;
   private events: ActivityEvent[];
 
@@ -179,10 +179,10 @@ class DataVeilStore {
   }
 }
 
-export const gatewayStore = new DataVeilStore();
+export const gatewayStore = new PrecloakStore();
 
 /**
- * Parses DATAVEIL_RESTORE_CATEGORIES env variable safely, strictly dropping any
+ * Parses PRECLOAK_RESTORE_CATEGORIES env variable safely, strictly dropping any
  * secret categories so secrets can never be restored by default env config.
  */
 export function parseEnvRestoreCategories(rawValue: string | undefined): DetectionCategory[] {

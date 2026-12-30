@@ -7,7 +7,7 @@ import type {
   DetectionCategory,
   DetectionPolicyConfig,
   PhoneRegion,
-} from '../lib/dataveil/types.ts';
+} from '../lib/precloak/types.ts';
 import { HighlightedText } from './HighlightedText.tsx';
 
 interface RulesViewProps {

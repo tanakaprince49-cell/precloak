@@ -83,7 +83,7 @@ export function maskTextWithContext(
       context.categoryCounters.set(span.category, nextIndex);
       const tokenLabel = CATEGORY_MAP[span.category]?.tokenLabel ?? 'VALUE';
       const suffix = generateRandomSuffix();
-      placeholder = `[DV_${tokenLabel}_${nextIndex}_${suffix}]`;
+      placeholder = `[PC_${tokenLabel}_${nextIndex}_${suffix}]`;
 
       context.valueToPlaceholder.set(lookupKey, placeholder);
       context.mapping.set(placeholder, {

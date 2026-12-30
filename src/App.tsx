@@ -29,8 +29,8 @@ import type {
   DetectionPolicyConfig,
   GatewayStats,
   PublicGatewayConfig,
-} from './lib/dataveil/types.ts';
-import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/dataveil/webhooks.ts';
+} from './lib/precloak/types.ts';
+import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/precloak/webhooks.ts';
 
 type NavTab = 'home' | 'playground' | 'overview' | 'rules' | 'alerts' | 'api' | 'activity';
 
@@ -341,7 +341,7 @@ export default function App() {
                           type="password"
                           value={sessionApiKey}
                           onChange={(e) => setSessionApiKey(e.target.value)}
-                          placeholder="DATAVEIL_API_KEY"
+                          placeholder="PRECLOAK_API_KEY"
                           className="saas-input w-full rounded-xl px-3 py-2 font-mono text-xs"
                         />
                       </motion.div>

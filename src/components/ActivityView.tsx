@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Activity, Download, RefreshCw, Search } from 'lucide-react';
-import type { ActivityEvent, ActivityStatus } from '../lib/dataveil/types.ts';
+import type { ActivityEvent, ActivityStatus } from '../lib/precloak/types.ts';
 
 interface ActivityViewProps {
   events: ActivityEvent[];

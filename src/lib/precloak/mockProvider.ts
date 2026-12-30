@@ -35,7 +35,7 @@ function estimateTokens(text: string): number {
  * restoration pipeline without spending any external AI credits or configuring
  * provider API keys.
  *
- * Receives ONLY the sanitized request produced by DataVeil.
+ * Receives ONLY the sanitized request produced by Precloak.
  */
 export function runMockProvider(sanitizedRequest: ChatCompletionRequest): {
   response: ChatCompletionResponse;
@@ -49,10 +49,10 @@ export function runMockProvider(sanitizedRequest: ChatCompletionRequest): {
     ? extractTextFromMessage(lastUserMessage)
     : sanitizedRequest.messages.map(extractTextFromMessage).filter(Boolean).join('\n');
 
-  const placeholderMatches = receivedPreview.match(/\[DV_[A-Z_]+_\d+_[A-F0-9]{6}\]/g) ?? [];
+  const placeholderMatches = receivedPreview.match(/\[PC_[A-Z_]+_\d+_[A-F0-9]{6}\]/g) ?? [];
   const uniquePlaceholders = Array.from(new Set(placeholderMatches));
 
-  const echoSanitized = sanitizedRequest.dataveil?.echo_sanitized ?? true;
+  const echoSanitized = sanitizedRequest.precloak?.echo_sanitized ?? true;
 
   let assistantReply: string;
   if (uniquePlaceholders.length > 0) {
@@ -72,7 +72,7 @@ export function runMockProvider(sanitizedRequest: ChatCompletionRequest): {
     id: `chatcmpl-mock-${crypto.randomBytes(6).toString('hex')}`,
     object: 'chat.completion',
     created: Math.floor(Date.now() / 1000),
-    model: sanitizedRequest.model || 'dataveil-mock-1',
+    model: sanitizedRequest.model || 'precloak-mock-1',
     choices: [
       {
         index: 0,

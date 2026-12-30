@@ -1,8 +1,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DataVeil, DataVeilError } from '../sdk/dataveil.ts';
-import { createDataVeilApp } from '../serverApp.ts';
+import { Precloak, PrecloakError } from '../sdk/precloak.ts';
+import { createPrecloakApp } from '../serverApp.ts';
 import {
   createDefaultPolicyConfig,
   gatewayStore,
@@ -10,10 +10,10 @@ import {
   restorePlaceholders,
   validateCustomRegex,
   validateUpstreamBaseUrl,
-} from '../src/lib/dataveil/index.ts';
+} from '../src/lib/precloak/index.ts';
 
-function startTestServer(options?: Parameters<typeof createDataVeilApp>[0]) {
-  const app = createDataVeilApp(options);
+function startTestServer(options?: Parameters<typeof createPrecloakApp>[0]) {
+  const app = createPrecloakApp(options);
   return new Promise<{ server: http.Server; baseUrl: string }>((resolve) => {
     const server = app.listen(0, '127.0.0.1', () => {
       const addr = server.address() as AddressInfo;
@@ -28,14 +28,14 @@ function stopTestServer(server: http.Server) {
   });
 }
 
-describe('DataVeil Detection & Masking Engine', () => {
+describe('Precloak Detection & Masking Engine', () => {
   it('detects and masks email addresses', () => {
     const input = 'Please reply to john.smith@example.com for details.';
     const res = maskSensitiveData(input);
     expect(res.maskedCount).toBe(1);
     expect(res.categories).toContain('email');
     expect(res.sanitizedText).not.toContain('john.smith@example.com');
-    expect(res.sanitizedText).toMatch(/\[DV_EMAIL_1_[A-F0-9]{6}\]/);
+    expect(res.sanitizedText).toMatch(/\[PC_EMAIL_1_[A-F0-9]{6}\]/);
     // Original value must never appear in metadata
     expect(JSON.stringify(res.detections)).not.toContain('john.smith@example.com');
   });
@@ -164,7 +164,7 @@ describe('DataVeil Detection & Masking Engine', () => {
   });
 });
 
-describe('DataVeil Restoration Security Policies', () => {
+describe('Precloak Restoration Security Policies', () => {
   it('returns placeholders unchanged when restoration is disabled', () => {
     const masked = maskSensitiveData('Email: user@example.com');
     const restored = restorePlaceholders(masked.sanitizedText, masked.mapping, {
@@ -203,7 +203,7 @@ describe('DataVeil Restoration Security Policies', () => {
   it('enforces cross-request isolation and ignores arbitrary placeholder-looking strings', () => {
     const reqA = maskSensitiveData('Email: alice@example.com');
     const reqB = maskSensitiveData('Email: bob@example.com');
-    const fakeToken = '[DV_EMAIL_99_ABCDEF]';
+    const fakeToken = '[PC_EMAIL_99_ABCDEF]';
 
     const attempted = restorePlaceholders(
       `${reqA.sanitizedText} and ${fakeToken}`,
@@ -233,12 +233,12 @@ describe('SSRF Protection', () => {
   });
 });
 
-describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
+describe('Precloak HTTP Gateway, Mock Provider & SDK', () => {
   let openServer: http.Server;
   let openBaseUrl: string;
   let authServer: http.Server;
   let authBaseUrl: string;
-  const TEST_API_KEY = 'dv_test_gateway_key_12345';
+  const TEST_API_KEY = 'pc_test_gateway_key_12345';
 
   beforeAll(async () => {
     const open = await startTestServer({ mockMode: true, restoreCategories: [] });
@@ -272,30 +272,30 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
     const fakeEmail = 'jane.doe@example.com';
     const fakeSecret = 'sk_test_51MockPipelineSecret99';
 
-    const veil = new DataVeil({ baseURL: openBaseUrl });
-    const result = await veil.chat.completions.create({
-      model: 'dataveil-mock-1',
+    const cloak = new Precloak({ baseURL: openBaseUrl });
+    const result = await cloak.chat.completions.create({
+      model: 'precloak-mock-1',
       messages: [
         {
           role: 'user',
           content: `Contact ${fakeEmail}. Key is ${fakeSecret}.`,
         },
       ],
-      dataveil: {
+      precloak: {
         restore_categories: ['email', 'stripe_key'], // stripe_key must remain blocked!
         echo_sanitized: true,
       },
     });
 
-    expect(result._headers?.requestId).toMatch(/^dv_/);
+    expect(result._headers?.requestId).toMatch(/^pc_/);
     expect(result._headers?.maskedCount).toBe(2);
     expect(result._headers?.mode).toBe('mock');
 
     // Mock provider MUST receive only placeholders
-    expect(result.dataveil?.mock_provider_received).not.toContain(fakeEmail);
-    expect(result.dataveil?.mock_provider_received).not.toContain(fakeSecret);
-    expect(result.dataveil?.mock_provider_received).toMatch(/\[DV_EMAIL_1_[A-F0-9]{6}\]/);
-    expect(result.dataveil?.mock_provider_received).toMatch(/\[DV_STRIPE_KEY_1_[A-F0-9]{6}\]/);
+    expect(result.precloak?.mock_provider_received).not.toContain(fakeEmail);
+    expect(result.precloak?.mock_provider_received).not.toContain(fakeSecret);
+    expect(result.precloak?.mock_provider_received).toMatch(/\[PC_EMAIL_1_[A-F0-9]{6}\]/);
+    expect(result.precloak?.mock_provider_received).toMatch(/\[PC_STRIPE_KEY_1_[A-F0-9]{6}\]/);
 
     // Final reply restores email (opt-in) but NEVER restores stripe_key
     const reply = result.choices[0].message.content as string;
@@ -313,7 +313,7 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'dataveil-mock-1',
+        model: 'precloak-mock-1',
         stream: true,
         messages: [{ role: 'user', content: 'Hello' }],
       }),
@@ -322,14 +322,14 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
     const body = await res.json();
     expect(body.error.code).toBe('streaming_not_supported');
 
-    const veil = new DataVeil({ baseURL: openBaseUrl });
+    const cloak = new Precloak({ baseURL: openBaseUrl });
     await expect(
-      veil.chat.completions.create({
-        model: 'dataveil-mock-1',
+      cloak.chat.completions.create({
+        model: 'precloak-mock-1',
         stream: true,
         messages: [{ role: 'user', content: 'Hello' }],
       })
-    ).rejects.toThrow(DataVeilError);
+    ).rejects.toThrow(PrecloakError);
   });
 
   it('rejects malformed and oversized requests safely', async () => {
@@ -348,7 +348,7 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
     expect(oversized.status).toBe(413);
   });
 
-  it('enforces DATAVEIL_API_KEY authentication when configured', async () => {
+  it('enforces PRECLOAK_API_KEY authentication when configured', async () => {
     const unauthed = await fetch(`${authBaseUrl}/api/v1/scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -366,8 +366,8 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
     });
     expect(wrongKey.status).toBe(401);
 
-    const veil = new DataVeil({ baseURL: authBaseUrl, apiKey: TEST_API_KEY });
-    const scanRes = await veil.scan('Email me at john@example.com');
+    const cloak = new Precloak({ baseURL: authBaseUrl, apiKey: TEST_API_KEY });
+    const scanRes = await cloak.scan('Email me at john@example.com');
     expect(scanRes.masked_count).toBe(1);
     expect(scanRes.sanitized_text).not.toContain('john@example.com');
     expect(JSON.stringify(scanRes)).not.toContain('john@example.com');
@@ -414,7 +414,7 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
     const testBody = await testRes.json();
     expect(testBody.delivery.status).toBe('delivered');
     expect(testBody.delivery.deliveryType).toBe('simulated');
-    expect(testBody.payload.event).toBe('dataveil.test_alert');
+    expect(testBody.payload.event).toBe('precloak.test_alert');
     expect(testBody.payload.privacy_notice).toContain('never transmitted');
 
     // Clean up
@@ -427,10 +427,10 @@ describe('DataVeil HTTP Gateway, Mock Provider & SDK', () => {
 
 describe('Webhook Signing & Safe CSV Export', () => {
   it('computes deterministic HMAC-SHA256 webhook signatures', async () => {
-    const { signWebhookPayload, buildAlertPayload } = await import('../src/lib/dataveil/webhooks.ts');
+    const { signWebhookPayload, buildAlertPayload } = await import('../src/lib/precloak/webhooks.ts');
     const payload = buildAlertPayload({
-      event: 'dataveil.high_severity_intercepted',
-      requestId: 'dv_abc123',
+      event: 'precloak.high_severity_intercepted',
+      requestId: 'pc_abc123',
       severity: 'critical',
       mode: 'mock',
       categories: ['email', 'stripe_key'],
@@ -444,11 +444,11 @@ describe('Webhook Signing & Safe CSV Export', () => {
   });
 
   it('neutralizes spreadsheet formula injection and excludes raw values in CSV export', async () => {
-    const { buildAuditCsv } = await import('../src/lib/dataveil/exportReport.ts');
+    const { buildAuditCsv } = await import('../src/lib/precloak/exportReport.ts');
     const csv = buildAuditCsv(
       [
         {
-          requestId: 'dv_csv_1',
+          requestId: 'pc_csv_1',
           timestamp: '2026-12-29T10:00:00.000Z',
           maskedCount: 2,
           restoredCount: 0,

@@ -5,11 +5,11 @@ interface HighlightedTextProps {
   emptyLabel?: string;
 }
 
-const PLACEHOLDER_SPLIT_REGEX = /(\[DV_[A-Z_]+_\d+_[A-F0-9]{6}\])/g;
-const PLACEHOLDER_TEST_REGEX = /^\[DV_[A-Z_]+_\d+_[A-F0-9]{6}\]$/;
+const PLACEHOLDER_SPLIT_REGEX = /(\[PC_[A-Z_]+_\d+_[A-F0-9]{6}\])/g;
+const PLACEHOLDER_TEST_REGEX = /^\[PC_[A-Z_]+_\d+_[A-F0-9]{6}\]$/;
 
 /**
- * Safely renders sanitized text with highlighted DataVeil placeholders using
+ * Safely renders sanitized text with highlighted Precloak placeholders using
  * pure React text nodes (no raw HTML injection), tuned for white frosted glass.
  */
 export function HighlightedText({ text, emptyLabel = 'No output yet.' }: HighlightedTextProps) {

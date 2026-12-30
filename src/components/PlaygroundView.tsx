@@ -27,13 +27,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { CATEGORY_MAP, isSecretCategory } from '../lib/dataveil/patterns.ts';
+import { CATEGORY_MAP, isSecretCategory } from '../lib/precloak/patterns.ts';
 import type {
   ChatCompletionResponse,
   DetectionCategory,
   PublicGatewayConfig,
   ScanResponse,
-} from '../lib/dataveil/types.ts';
+} from '../lib/precloak/types.ts';
 import { HighlightedText } from './HighlightedText.tsx';
 
 const FROSTED_VEIL_LOGO = '/favicon.png';
@@ -208,9 +208,9 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
-          model: config?.mockMode === false ? 'gpt-4o-mini' : 'dataveil-mock-1',
+          model: config?.mockMode === false ? 'gpt-4o-mini' : 'precloak-mock-1',
           messages: [{ role: 'user', content: inputText }],
-          dataveil: {
+          precloak: {
             restore_categories: restoreSelection,
             echo_sanitized: echoSanitized,
           },
@@ -225,14 +225,14 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
       setGatewayProof({
         response: data as ChatCompletionResponse,
         headers: {
-          requestId: res.headers.get('x-dataveil-request-id'),
-          maskedCount: res.headers.get('x-dataveil-masked-count'),
-          processingTime: res.headers.get('x-dataveil-processing-time'),
-          mode: res.headers.get('x-dataveil-mode'),
+          requestId: res.headers.get('x-precloak-request-id'),
+          maskedCount: res.headers.get('x-precloak-masked-count'),
+          processingTime: res.headers.get('x-precloak-processing-time'),
+          mode: res.headers.get('x-precloak-mode'),
         },
       });
 
-      if (data?.dataveil?.mock_provider_received) {
+      if (data?.precloak?.mock_provider_received) {
         const scanRes = await fetch('/api/v1/scan', {
           method: 'POST',
           headers: authHeaders(),
@@ -270,7 +270,7 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
 
   const sanitizedPreview =
     scanResult?.sanitized_text ??
-    gatewayProof?.response.dataveil?.mock_provider_received ??
+    gatewayProof?.response.precloak?.mock_provider_received ??
     '';
 
   const finalAssistantText =
@@ -919,11 +919,11 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
                   Live gateway conduit
                 </h2>
                 <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[#526480]">
-                  ID: {gatewayProof.headers.requestId ?? 'n/a'} · Masked: {gatewayProof.headers.maskedCount ?? '0'} · Latency: {gatewayProof.headers.processingTime ?? 'n/a'} · Mode: {gatewayProof.headers.mode ?? gatewayProof.response.dataveil?.mode}
+                  ID: {gatewayProof.headers.requestId ?? 'n/a'} · Masked: {gatewayProof.headers.maskedCount ?? '0'} · Latency: {gatewayProof.headers.processingTime ?? 'n/a'} · Mode: {gatewayProof.headers.mode ?? gatewayProof.response.precloak?.mode}
                 </p>
               </div>
               <span className="text-xs font-semibold text-[#526480] tabular-nums">
-                Restored {gatewayProof.response.dataveil?.restored_count ?? 0} · Kept masked {gatewayProof.response.dataveil?.skipped_restoration_count ?? 0}
+                Restored {gatewayProof.response.precloak?.restored_count ?? 0} · Kept masked {gatewayProof.response.precloak?.skipped_restoration_count ?? 0}
               </span>
             </div>
 
@@ -964,13 +964,13 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
               <div className="lg-surface flex flex-col overflow-hidden rounded-3xl">
                 <div className="flex items-center justify-between border-b lg-hairline px-5 py-3.5">
                   <h3 className="text-xs font-semibold text-[#0B1528]">
-                    01 · Received by {gatewayProof.response.dataveil?.mode === 'mock' ? 'Mock Provider' : 'Provider'}
+                    01 · Received by {gatewayProof.response.precloak?.mode === 'mock' ? 'Mock Provider' : 'Provider'}
                   </h3>
                   <ArrowRight className="h-3.5 w-3.5 text-blue-500" />
                 </div>
                 <div className="flex-1 overflow-auto p-5">
-                  {gatewayProof.response.dataveil?.mock_provider_received ? (
-                    <HighlightedText text={gatewayProof.response.dataveil.mock_provider_received} />
+                  {gatewayProof.response.precloak?.mock_provider_received ? (
+                    <HighlightedText text={gatewayProof.response.precloak.mock_provider_received} />
                   ) : (
                     <p className="text-xs text-[#7E90AC]">Upstream mode omits echoing payloads.</p>
                   )}
@@ -985,8 +985,8 @@ export function PlaygroundView({ config, apiKey, onGatewayEvent }: PlaygroundVie
                   <ArrowRight className="h-3.5 w-3.5 text-sky-500" />
                 </div>
                 <div className="flex-1 overflow-auto p-5">
-                  {gatewayProof.response.dataveil?.mock_provider_response_raw ? (
-                    <HighlightedText text={gatewayProof.response.dataveil.mock_provider_response_raw} />
+                  {gatewayProof.response.precloak?.mock_provider_response_raw ? (
+                    <HighlightedText text={gatewayProof.response.precloak.mock_provider_response_raw} />
                   ) : (
                     <p className="text-xs text-[#7E90AC]">Raw upstream replies are omitted from metadata.</p>
                   )}

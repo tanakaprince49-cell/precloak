@@ -10,14 +10,14 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { CATEGORY_MAP } from '../lib/dataveil/patterns.ts';
-import type { DetectionCategory } from '../lib/dataveil/types.ts';
+import { CATEGORY_MAP } from '../lib/precloak/patterns.ts';
+import type { DetectionCategory } from '../lib/precloak/types.ts';
 import type {
   AlertPayload,
   AlertSeverity,
   PublicWebhookConfig,
   WebhookDeliveryRecord,
-} from '../lib/dataveil/webhooks.ts';
+} from '../lib/precloak/webhooks.ts';
 
 interface AlertsViewProps {
   webhooks: PublicWebhookConfig[];
@@ -442,7 +442,7 @@ export function AlertsView({
           ) : (
             <div className="flex-1 p-6 space-y-3 text-xs text-[#526480]">
               <p className="leading-relaxed">
-                Every alert is signed with <code className="font-mono text-[#0B1528]">X-DataVeil-Signature</code> (HMAC-SHA256) and excludes raw prompts and secret values.
+                Every alert is signed with <code className="font-mono text-[#0B1528]">X-Precloak-Signature</code> (HMAC-SHA256) and excludes raw prompts and secret values.
               </p>
               <div className="lg-well rounded-2xl p-4 font-mono text-[11px] leading-6 text-[#1E3A63]">
                 event, alert_id, request_id,<br />

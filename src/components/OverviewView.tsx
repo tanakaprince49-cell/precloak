@@ -8,8 +8,8 @@ import {
   ShieldOff,
   Zap,
 } from 'lucide-react';
-import { CATEGORY_MAP } from '../lib/dataveil/patterns.ts';
-import type { ActivityEvent, GatewayStats, PublicGatewayConfig } from '../lib/dataveil/types.ts';
+import { CATEGORY_MAP } from '../lib/precloak/patterns.ts';
+import type { ActivityEvent, GatewayStats, PublicGatewayConfig } from '../lib/precloak/types.ts';
 
 interface OverviewViewProps {
   stats: GatewayStats | null;

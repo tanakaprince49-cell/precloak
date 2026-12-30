@@ -1,5 +1,5 @@
 /**
- * Core type definitions for DataVeil's deterministic privacy gateway.
+ * Core type definitions for Precloak's deterministic privacy gateway.
  *
  * Security note: Detection metadata and activity event types deliberately
  * omit raw sensitive values so callers, logs, and analytics cannot leak them.
@@ -169,7 +169,7 @@ export interface ChatCompletionRequest {
   tools?: Array<Record<string, unknown>>;
   tool_choice?: unknown;
   /** Optional per-request restoration hint (intersected with server policy). */
-  dataveil?: {
+  precloak?: {
     restore_categories?: DetectionCategory[];
     echo_sanitized?: boolean;
   };
@@ -192,7 +192,7 @@ export interface ChatCompletionResponse {
     completion_tokens: number;
     total_tokens: number;
   };
-  dataveil?: {
+  precloak?: {
     request_id: string;
     mode: 'mock' | 'upstream';
     masked_count: number;

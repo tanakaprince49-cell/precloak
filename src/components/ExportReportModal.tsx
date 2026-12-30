@@ -7,8 +7,8 @@ import {
   downloadAuditPdfReport,
   triggerBrowserDownload,
   type ExportScope,
-} from '../lib/dataveil/exportReport.ts';
-import type { ActivityEvent, GatewayStats } from '../lib/dataveil/types.ts';
+} from '../lib/precloak/exportReport.ts';
+import type { ActivityEvent, GatewayStats } from '../lib/precloak/types.ts';
 
 interface ExportReportModalProps {
   open: boolean;

@@ -1,17 +1,17 @@
 /**
- * DataVeil TypeScript SDK (MVP)
+ * Precloak TypeScript SDK (MVP)
  *
  * Lightweight, zero-dependency client for routing chat completion requests
- * and dry-run scans through a DataVeil AI Data Privacy Gateway.
+ * and dry-run scans through a Precloak AI Data Privacy Gateway.
  *
  * Security note: Never pass upstream AI provider API keys (OpenAI, Anthropic,
- * Gemini, etc.) into browser code. Only configure DataVeil's gateway URL and
- * (when used server-side) your DATAVEIL_API_KEY.
+ * Gemini, etc.) into browser code. Only configure Precloak's gateway URL and
+ * (when used server-side) your PRECLOAK_API_KEY.
  */
 
-export type DataVeilRole = 'system' | 'user' | 'assistant' | 'tool';
+export type PrecloakRole = 'system' | 'user' | 'assistant' | 'tool';
 
-export type DataVeilCategory =
+export type PrecloakCategory =
   | 'api_key'
   | 'github_token'
   | 'aws_access_key'
@@ -26,8 +26,8 @@ export type DataVeilCategory =
   | 'personal_id'
   | 'custom';
 
-export interface DataVeilMessage {
-  role: DataVeilRole;
+export interface PrecloakMessage {
+  role: PrecloakRole;
   content: string | null | Array<{ type: 'text'; text: string } | Record<string, unknown>>;
   name?: string;
   tool_call_id?: string;
@@ -38,10 +38,10 @@ export interface DataVeilMessage {
   }>;
 }
 
-export interface DataVeilClientOptions {
-  /** Base URL of your running DataVeil gateway, e.g. "http://localhost:3000" */
+export interface PrecloakClientOptions {
+  /** Base URL of your running Precloak gateway, e.g. "http://localhost:3000" */
   baseURL: string;
-  /** Optional DataVeil API key (required when DATAVEIL_API_KEY is set on the server) */
+  /** Optional Precloak API key (required when PRECLOAK_API_KEY is set on the server) */
   apiKey?: string;
   /** Request timeout in milliseconds (default: 15000) */
   timeoutMs?: number;
@@ -51,23 +51,23 @@ export interface DataVeilClientOptions {
 
 export interface ChatCompletionCreateParams {
   model: string;
-  messages: DataVeilMessage[];
+  messages: PrecloakMessage[];
   temperature?: number;
   max_tokens?: number;
   /**
-   * Unsupported in MVP. Passing stream: true throws a DataVeilError before
+   * Unsupported in MVP. Passing stream: true throws a PrecloakError before
    * sending the request.
    */
   stream?: boolean;
   tools?: Array<Record<string, unknown>>;
   tool_choice?: unknown;
-  dataveil?: {
-    restore_categories?: DataVeilCategory[];
+  precloak?: {
+    restore_categories?: PrecloakCategory[];
     echo_sanitized?: boolean;
   };
 }
 
-export interface DataVeilResponseHeaders {
+export interface PrecloakResponseHeaders {
   requestId: string | null;
   maskedCount: number;
   processingTime: string | null;
@@ -81,7 +81,7 @@ export interface ChatCompletionResult {
   model: string;
   choices: Array<{
     index: number;
-    message: DataVeilMessage;
+    message: PrecloakMessage;
     finish_reason: string;
   }>;
   usage: {
@@ -89,20 +89,20 @@ export interface ChatCompletionResult {
     completion_tokens: number;
     total_tokens: number;
   };
-  dataveil?: {
+  precloak?: {
     request_id: string;
     mode: 'mock' | 'upstream';
     masked_count: number;
     restored_count: number;
     skipped_restoration_count: number;
-    categories_detected: DataVeilCategory[];
-    restored_categories: DataVeilCategory[];
+    categories_detected: PrecloakCategory[];
+    restored_categories: PrecloakCategory[];
     processing_time_ms: number;
     mock_provider_received?: string;
     mock_provider_response_raw?: string;
   };
-  /** Parsed safe response headers returned by the DataVeil gateway. */
-  _headers?: DataVeilResponseHeaders;
+  /** Parsed safe response headers returned by the Precloak gateway. */
+  _headers?: PrecloakResponseHeaders;
 }
 
 export interface ScanResult {
@@ -110,9 +110,9 @@ export interface ScanResult {
   sanitized_text: string;
   masked_count: number;
   unique_count: number;
-  categories: DataVeilCategory[];
+  categories: PrecloakCategory[];
   detections: Array<{
-    category: DataVeilCategory;
+    category: PrecloakCategory;
     placeholder: string;
     rule_name?: string;
     occurrences?: number;
@@ -120,21 +120,21 @@ export interface ScanResult {
   processing_time_ms: number;
 }
 
-export class DataVeilError extends Error {
+export class PrecloakError extends Error {
   public readonly status?: number;
   public readonly code?: string;
   public readonly type?: string;
 
   constructor(message: string, details?: { status?: number; code?: string; type?: string }) {
     super(message);
-    this.name = 'DataVeilError';
+    this.name = 'PrecloakError';
     this.status = details?.status;
     this.code = details?.code;
     this.type = details?.type;
   }
 }
 
-export class DataVeil {
+export class Precloak {
   private readonly baseURL: string;
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
@@ -146,9 +146,9 @@ export class DataVeil {
     };
   };
 
-  constructor(options: DataVeilClientOptions) {
+  constructor(options: PrecloakClientOptions) {
     if (!options?.baseURL || typeof options.baseURL !== 'string') {
-      throw new DataVeilError('DataVeil requires a valid baseURL option.', {
+      throw new PrecloakError('Precloak requires a valid baseURL option.', {
         code: 'invalid_configuration',
       });
     }
@@ -175,13 +175,13 @@ export class DataVeil {
     return headers;
   }
 
-  private parseGatewayHeaders(headers: Headers): DataVeilResponseHeaders {
-    const countRaw = headers.get('x-dataveil-masked-count');
+  private parseGatewayHeaders(headers: Headers): PrecloakResponseHeaders {
+    const countRaw = headers.get('x-precloak-masked-count');
     return {
-      requestId: headers.get('x-dataveil-request-id'),
+      requestId: headers.get('x-precloak-request-id'),
       maskedCount: countRaw ? Number(countRaw) || 0 : 0,
-      processingTime: headers.get('x-dataveil-processing-time'),
-      mode: headers.get('x-dataveil-mode'),
+      processingTime: headers.get('x-precloak-processing-time'),
+      mode: headers.get('x-precloak-mode'),
     };
   }
 
@@ -206,8 +206,8 @@ export class DataVeil {
           typeof payload === 'object' && payload !== null && 'error' in payload
             ? (payload as { error?: { message?: string; code?: string; type?: string } }).error
             : undefined;
-        throw new DataVeilError(
-          errorObj?.message || `DataVeil request failed with HTTP ${response.status}.`,
+        throw new PrecloakError(
+          errorObj?.message || `Precloak request failed with HTTP ${response.status}.`,
           {
             status: response.status,
             code: errorObj?.code,
@@ -218,17 +218,17 @@ export class DataVeil {
 
       return { data: payload as T, headers: response.headers };
     } catch (err) {
-      if (err instanceof DataVeilError) {
+      if (err instanceof PrecloakError) {
         throw err;
       }
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new DataVeilError(`DataVeil request timed out after ${this.timeoutMs}ms.`, {
+        throw new PrecloakError(`Precloak request timed out after ${this.timeoutMs}ms.`, {
           code: 'timeout',
           type: 'network_error',
         });
       }
-      throw new DataVeilError(
-        err instanceof Error ? `Network error contacting DataVeil: ${err.message}` : 'Network error contacting DataVeil.',
+      throw new PrecloakError(
+        err instanceof Error ? `Network error contacting Precloak: ${err.message}` : 'Network error contacting Precloak.',
         { code: 'network_error', type: 'network_error' }
       );
     } finally {
@@ -240,8 +240,8 @@ export class DataVeil {
     params: ChatCompletionCreateParams
   ): Promise<ChatCompletionResult> {
     if (params.stream === true) {
-      throw new DataVeilError(
-        'Streaming (stream=true) is not supported in DataVeil MVP. Use stream=false.',
+      throw new PrecloakError(
+        'Streaming (stream=true) is not supported in Precloak MVP. Use stream=false.',
         { code: 'streaming_not_supported', type: 'unsupported_feature' }
       );
     }
@@ -282,7 +282,7 @@ export class DataVeil {
         signal: controller.signal,
       });
       if (!res.ok) {
-        throw new DataVeilError(`Health check failed with HTTP ${res.status}.`, {
+        throw new PrecloakError(`Health check failed with HTTP ${res.status}.`, {
           status: res.status,
         });
       }

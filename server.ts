@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createDataVeilApp } from './serverApp.ts';
+import { createPrecloakApp } from './serverApp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer() {
-  const app = createDataVeilApp();
+  const app = createPrecloakApp();
 
   if (!isProduction) {
     // Development: mount Vite as middleware on the same port (3000)
@@ -35,16 +35,16 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     const mode =
-      (process.env.DATAVEIL_MOCK_MODE ?? '').toLowerCase() === 'true' ||
+      (process.env.PRECLOAK_MOCK_MODE ?? '').toLowerCase() === 'true' ||
       !process.env.UPSTREAM_BASE_URL
         ? 'mock'
         : 'upstream';
     // Log only non-secret startup metadata
-    console.log(`DataVeil gateway listening on http://localhost:${PORT} (mode: ${mode})`);
+    console.log(`Precloak gateway listening on http://localhost:${PORT} (mode: ${mode})`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start DataVeil server:', err instanceof Error ? err.message : 'Unknown error');
+  console.error('Failed to start Precloak server:', err instanceof Error ? err.message : 'Unknown error');
   process.exit(1);
 });

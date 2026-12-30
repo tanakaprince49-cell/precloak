@@ -42,7 +42,7 @@ export interface PublicWebhookConfig {
 }
 
 export interface AlertPayload {
-  event: 'dataveil.high_severity_intercepted' | 'dataveil.test_alert';
+  event: 'precloak.high_severity_intercepted' | 'precloak.test_alert';
   alert_id: string;
   request_id: string;
   timestamp: string;
@@ -106,7 +106,7 @@ export function buildAlertPayload(input: {
   highSeverityCategories: DetectionCategory[];
   maskedCount: number;
 }): AlertPayload {
-  const alertId = `dva_${crypto.randomBytes(6).toString('hex')}`;
+  const alertId = `pca_${crypto.randomBytes(6).toString('hex')}`;
   const catList = input.highSeverityCategories.join(', ') || 'none';
   return {
     event: input.event,
@@ -119,9 +119,9 @@ export function buildAlertPayload(input: {
     high_severity_categories: Array.from(new Set(input.highSeverityCategories)),
     masked_count: input.maskedCount,
     summary:
-      input.event === 'dataveil.test_alert'
-        ? 'Simulated test alert dispatched from DataVeil. Zero sensitive values included.'
-        : `DataVeil intercepted ${input.maskedCount} sensitive value(s) including high-severity categories: ${catList}.`,
+      input.event === 'precloak.test_alert'
+        ? 'Simulated test alert dispatched from Precloak. Zero sensitive values included.'
+        : `Precloak intercepted ${input.maskedCount} sensitive value(s) including high-severity categories: ${catList}.`,
     privacy_notice:
       'Redacted alert metadata only. Raw prompts, AI responses, and matched values are never transmitted.',
   };
@@ -158,7 +158,7 @@ class WebhookAlertManager {
   private ensureEnvWebhook() {
     if (this.envWebhookInitialized) return;
     this.envWebhookInitialized = true;
-    const url = (process.env.DATAVEIL_ALERT_WEBHOOK_URL ?? '').trim();
+    const url = (process.env.PRECLOAK_ALERT_WEBHOOK_URL ?? '').trim();
     if (!url) return;
     const check = validateUpstreamBaseUrl(url);
     if (!check.ok) return;
@@ -168,7 +168,7 @@ class WebhookAlertManager {
       id: 'wh-env-default',
       name: 'Environment Alert Webhook',
       url: check.url.toString(),
-      signingSecret: (process.env.DATAVEIL_ALERT_WEBHOOK_SECRET ?? '').trim(),
+      signingSecret: (process.env.PRECLOAK_ALERT_WEBHOOK_SECRET ?? '').trim(),
       enabled: true,
       minSeverity: 'high',
       categories: [],
@@ -269,7 +269,7 @@ class WebhookAlertManager {
     options?: { dryRun?: boolean; timeoutMs?: number }
   ): Promise<WebhookDeliveryRecord> {
     const startNs = process.hrtime.bigint();
-    const deliveryId = `dvl_${crypto.randomBytes(5).toString('hex')}`;
+    const deliveryId = `pcl_${crypto.randomBytes(5).toString('hex')}`;
     const dryRun = options?.dryRun ?? false;
 
     if (dryRun) {
@@ -320,14 +320,14 @@ class WebhookAlertManager {
     const body = JSON.stringify(payload);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'User-Agent': 'DataVeil-Alert-Webhook/1.0',
-      'X-DataVeil-Alert-Id': payload.alert_id,
-      'X-DataVeil-Event': payload.event,
-      'X-DataVeil-Severity': payload.severity,
+      'User-Agent': 'Precloak-Alert-Webhook/1.0',
+      'X-Precloak-Alert-Id': payload.alert_id,
+      'X-Precloak-Event': payload.event,
+      'X-Precloak-Severity': payload.severity,
     };
 
     if (webhook.signingSecret) {
-      headers['X-DataVeil-Signature'] = signWebhookPayload(body, webhook.signingSecret);
+      headers['X-Precloak-Signature'] = signWebhookPayload(body, webhook.signingSecret);
     }
 
     const controller = new AbortController();
@@ -420,7 +420,7 @@ class WebhookAlertManager {
     if (matching.length === 0) return [];
 
     const payload = buildAlertPayload({
-      event: 'dataveil.high_severity_intercepted',
+      event: 'precloak.high_severity_intercepted',
       requestId: input.requestId,
       severity,
       mode: input.mode,

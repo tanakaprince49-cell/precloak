@@ -13,7 +13,7 @@ Your App / SDK
    │  POST /api/v1/chat/completions
    ▼
 Precloak Gateway
-   1. Authenticates caller (when DATAVEIL_API_KEY is configured)
+   1. Authenticates caller (when PRECLOAK_API_KEY is configured)
    2. Validates request payload and size limit (256 KB max)
    3. Rejects stream=true explicitly (non-streaming MVP)
    4. Detects secrets, personal data, and custom rules deterministically
@@ -23,7 +23,7 @@ Precloak Gateway
    8. Clears ephemeral placeholder mapping from memory
    9. Records safe metadata only (ID, counts, categories, timing, status)
    ▼
-OpenAI-compatible JSON Response + X-DataVeil-* headers
+OpenAI-compatible JSON Response + X-Precloak-* headers
 ```
 
 ---
@@ -46,7 +46,7 @@ OpenAI-compatible JSON Response + X-DataVeil-* headers
 
 ### Mock mode (zero AI credits)
 
-When `UPSTREAM_BASE_URL` is empty or `DATAVEIL_MOCK_MODE=true`, Precloak automatically routes `/api/v1/chat/completions` to the built-in local Mock Provider. The Mock Provider echoes the sanitized text it actually received so you can verify that no raw secrets or personal data leave Precloak, and test placeholder restoration end-to-end without spending any API credits.
+When `UPSTREAM_BASE_URL` is empty or `PRECLOAK_MOCK_MODE=true`, Precloak automatically routes `/api/v1/chat/completions` to the built-in local Mock Provider. The Mock Provider echoes the sanitized text it actually received so you can verify that no raw secrets or personal data leave Precloak, and test placeholder restoration end-to-end without spending any API credits.
 
 ---
 
@@ -56,11 +56,11 @@ See `.env.example` for the complete list:
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `DATAVEIL_API_KEY` | Optional | When set, all `/api/v1/*` routes require `Authorization: Bearer <key>` or `x-api-key: <key>`. |
+| `PRECLOAK_API_KEY` | Optional | When set, all `/api/v1/*` routes require `Authorization: Bearer <key>` or `x-api-key: <key>`. |
 | `UPSTREAM_BASE_URL` | Optional | Operator-configured OpenAI-compatible base URL (e.g. `https://api.openai.com/v1`). Validated to block loopback, private, and metadata addresses. |
 | `UPSTREAM_API_KEY` | Optional | Server-side bearer token sent to the upstream provider. Never exposed to the browser. |
-| `DATAVEIL_MOCK_MODE` | Optional | Set `true` to force the built-in local Mock Provider. |
-| `DATAVEIL_RESTORE_CATEGORIES` | Optional | Comma-separated allowlist of non-secret categories to restore automatically (e.g. `email,phone,person_name,personal_id`). Secret categories are always dropped. |
+| `PRECLOAK_MOCK_MODE` | Optional | Set `true` to force the built-in local Mock Provider. |
+| `PRECLOAK_RESTORE_CATEGORIES` | Optional | Comma-separated allowlist of non-secret categories to restore automatically (e.g. `email,phone,person_name,personal_id`). Secret categories are always dropped. |
 | `UPSTREAM_TIMEOUT_MS` | Optional | Upstream request timeout in milliseconds (default `15000`). |
 | `PORT` | Optional | Listening port (default `3000`). |
 
@@ -83,14 +83,14 @@ curl -X POST http://localhost:3000/api/v1/scan \
 Response:
 ```json
 {
-  "request_id": "dv_a1b2c3d4e5f6",
-  "sanitized_text": "Contact [DV_EMAIL_1_9F3A2B] with [DV_STRIPE_KEY_1_4C8D1E]",
+  "request_id": "pc_a1b2c3d4e5f6",
+  "sanitized_text": "Contact [PC_EMAIL_1_9F3A2B] with [PC_STRIPE_KEY_1_4C8D1E]",
   "masked_count": 2,
   "unique_count": 2,
   "categories": ["email", "stripe_key"],
   "detections": [
-    { "category": "email", "placeholder": "[DV_EMAIL_1_9F3A2B]", "rule_name": "Email Address", "occurrences": 1 },
-    { "category": "stripe_key", "placeholder": "[DV_STRIPE_KEY_1_4C8D1E]", "rule_name": "Stripe Secret Key", "occurrences": 1 }
+    { "category": "email", "placeholder": "[PC_EMAIL_1_9F3A2B]", "rule_name": "Email Address", "occurrences": 1 },
+    { "category": "stripe_key", "placeholder": "[PC_STRIPE_KEY_1_4C8D1E]", "rule_name": "Stripe Secret Key", "occurrences": 1 }
   ],
   "processing_time_ms": 1.4
 }
@@ -100,10 +100,10 @@ Response:
 OpenAI-compatible non-streaming chat completion proxy. Inspects `messages` (string and multipart text arrays) and `tool_calls[].function.arguments`.
 
 Response headers:
-- `X-DataVeil-Request-Id`
-- `X-DataVeil-Masked-Count`
-- `X-DataVeil-Processing-Time`
-- `X-DataVeil-Mode`
+- `X-Precloak-Request-Id`
+- `X-Precloak-Masked-Count`
+- `X-Precloak-Processing-Time`
+- `X-Precloak-Mode`
 
 Sending `stream: true` returns HTTP `400` with `code: "streaming_not_supported"`.
 
@@ -112,15 +112,15 @@ Sending `stream: true` returns HTTP `400` with `code: "streaming_not_supported"`
 ## TypeScript SDK
 
 ```typescript
-import { DataVeil } from './sdk/dataveil';
+import { Precloak } from './sdk/precloak';
 
-const veil = new DataVeil({
-  baseURL: process.env.DATAVEIL_URL!,
-  apiKey: process.env.DATAVEIL_API_KEY,
+const cloak = new Precloak({
+  baseURL: process.env.PRECLOAK_URL!,
+  apiKey: process.env.PRECLOAK_API_KEY,
 });
 
-const result = await veil.chat.completions.create({
-  model: 'dataveil-mock-1',
+const result = await cloak.chat.completions.create({
+  model: 'precloak-mock-1',
   messages: [
     {
       role: 'user',
@@ -135,7 +135,7 @@ console.log(result._headers);
 
 Dry-run scan:
 ```typescript
-const scan = await veil.scan('My email is john@example.com');
+const scan = await cloak.scan('My email is john@example.com');
 ```
 
 > Never put upstream provider API keys (`UPSTREAM_API_KEY`) in browser code.
@@ -193,4 +193,4 @@ npm run build
 NODE_ENV=production npm start
 ```
 
-Configure `DATAVEIL_API_KEY`, `UPSTREAM_BASE_URL`, `UPSTREAM_API_KEY`, and `DATAVEIL_RESTORE_CATEGORIES` as server-side environment variables or platform secrets.
+Configure `PRECLOAK_API_KEY`, `UPSTREAM_BASE_URL`, `UPSTREAM_API_KEY`, and `PRECLOAK_RESTORE_CATEGORIES` as server-side environment variables or platform secrets.

@@ -7,10 +7,10 @@ import type {
 } from './types.ts';
 
 /**
- * Matches DataVeil placeholder tokens emitted by the masking engine.
+ * Matches Precloak placeholder tokens emitted by the masking engine.
  * Used strictly for counting unmapped/arbitrary placeholder-like strings.
  */
-const PLACEHOLDER_TOKEN_REGEX = /\[DV_[A-Z_]+_\d+_[A-F0-9]{6}\]/g;
+const PLACEHOLDER_TOKEN_REGEX = /\[PC_[A-Z_]+_\d+_[A-F0-9]{6}\]/g;
 
 /**
  * Restores recognized placeholders inside text returned by an AI provider.
