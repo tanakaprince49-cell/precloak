@@ -33,6 +33,11 @@ Both products call the **same detection engine** (`src/lib/precloak/detector.ts`
 
 ## Precloak Personal
 
+> **Status: not released.** The Personal tab in the app shows a coming-soon screen — the
+> workspace below is built and tested, but it is switched off until it ships. The developer
+> edition is the live product.
+
+
 Personal is a client-side workspace for the everyday case: you are about to paste something into a chat window and it contains an email, a phone number, a customer's name, or a live API key.
 
 Open the **Personal** tab. Nothing it does is sent to a server — the tab performs detection, replacement, storage, and restoration in JavaScript, so there is no Personal endpoint to call and no Personal data to breach.

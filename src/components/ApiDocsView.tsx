@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Check, Copy, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { ApiKeysPanel } from './ApiKeysPanel.tsx';
+import { CodeCard } from './CodeCard.tsx';
 import type { PublicGatewayConfig } from '../lib/precloak/types.ts';
 
 interface ApiDocsViewProps {
@@ -10,7 +10,6 @@ interface ApiDocsViewProps {
 }
 
 export function ApiDocsView({ config, sessionApiKey, onKeyCreated }: ApiDocsViewProps) {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const shownKey = sessionApiKey || 'pc_live_YOUR_KEY';
 
@@ -103,47 +102,6 @@ if (res.status === 402) {
 // Warn your own users before they hit the wall.
 const left = Number(res.headers.get('X-Precloak-Credits-Remaining'));`;
 
-  const handleCopy = async (text: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 1600);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
-
-  const renderCodeBlock = (id: string, title: string, code: string, hint?: string) => (
-    <div className="lg-surface rounded-3xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5">
-      <div className="flex items-center justify-between gap-3 border-b lg-hairline px-5 py-3.5">
-        <div className="min-w-0">
-          <span className="text-xs font-semibold text-[#1E3A63]">{title}</span>
-          {hint ? <p className="mt-0.5 text-[11px] text-[#7B8AA3]">{hint}</p> : null}
-        </div>
-        <button
-          type="button"
-          onClick={() => handleCopy(code, id)}
-          className="btn-secondary-saas inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
-        >
-          {copiedId === id ? (
-            <>
-              <Check className="h-3 w-3 text-blue-600" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              Copy
-            </>
-          )}
-        </button>
-      </div>
-      <pre className="overflow-x-auto bg-white/35 p-5 font-mono text-xs leading-6 text-[#18294A]">
-        {code}
-      </pre>
-    </div>
-  );
-
   return (
     <div className="space-y-8">
       <div>
@@ -207,17 +165,21 @@ const left = Number(res.headers.get('X-Precloak-Credits-Remaining'));`;
 
       <div className="space-y-4">
         <h2 className="font-display text-base font-semibold text-[#0B1528]">Integrate in three calls</h2>
-        {renderCodeBlock('mask', '1 — Mask text', maskSnippet, 'Use this on your write path, before storage or logging.')}
-        {renderCodeBlock('chat', '2 — Chat completion', chatSnippet, 'Placeholders out, allowed values back.')}
-        {renderCodeBlock('stream', '3 — Streaming', streamSnippet, 'Same endpoint, SSE deltas, restored.')}
+        <CodeCard title="1 — Mask text" hint="Use this on your write path, before storage or logging." code={maskSnippet} />
+        <CodeCard title="2 — Chat completion" hint="Placeholders out, allowed values back." code={chatSnippet} />
+        <CodeCard title="3 — Streaming" hint="Same endpoint, SSE deltas, restored." code={streamSnippet} />
       </div>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('openai-sdk', 'Already on the OpenAI SDK', openaiSnippet)}
-        {renderCodeBlock('python', 'Python', pythonSnippet)}
+        <CodeCard title="Already on the OpenAI SDK" code={openaiSnippet} />
+        <CodeCard title="Python" code={pythonSnippet} />
       </div>
 
-      {renderCodeBlock('errors', 'Credits & errors', errorsSnippet, 'The only two statuses your product must handle: 401 and 402.')}
+      <CodeCard
+        title="Credits & errors"
+        hint="The only two statuses your product must handle: 401 and 402."
+        code={errorsSnippet}
+      />
     </div>
   );
 }

@@ -4,7 +4,6 @@ import {
   Activity,
   BellRing,
   Code2,
-  Download,
   Fingerprint,
   Gauge,
   Home,
@@ -23,7 +22,7 @@ import { AlertsView } from './components/AlertsView.tsx';
 import { ApiDocsView } from './components/ApiDocsView.tsx';
 import { ExportReportModal } from './components/ExportReportModal.tsx';
 import { LandingView } from './components/LandingView.tsx';
-import { PersonalView } from './components/personal/PersonalView.tsx';
+import { ComingSoonView } from './components/ComingSoonView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
 import { PlaygroundView } from './components/PlaygroundView.tsx';
 import { RulesView } from './components/RulesView.tsx';
@@ -37,7 +36,6 @@ import type {
 } from './lib/precloak/types.ts';
 import type { PublicWebhookConfig, WebhookDeliveryRecord } from './lib/precloak/webhooks.ts';
 import { useAccount } from './lib/account/useAccount.ts';
-import { usePersonal } from './lib/personal/usePersonal.ts';
 
 type NavTab =
   | 'home'
@@ -52,9 +50,9 @@ type NavTab =
 
 const FROSTED_VEIL_LOGO = '/favicon.png';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield; soon?: boolean }> = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'personal', label: 'Personal', icon: Fingerprint },
+  { id: 'personal', label: 'Personal', icon: Fingerprint, soon: true },
   { id: 'dashboard', label: 'Dashboard', icon: Gauge },
   { id: 'playground', label: 'Playground', icon: Terminal },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -66,8 +64,6 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Shield }> = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  // Mounted at the shell so a Personal vault survives tab navigation.
-  const personal = usePersonal();
   const account = useAccount();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -327,7 +323,14 @@ export default function App() {
                       active ? 'text-[#0A1120]' : 'text-[#526077] hover:text-[#0A1120]'
                     }`}
                   >
-                    <span>{item.label}</span>
+                    <span className="flex items-center gap-1">
+                      {item.label}
+                      {item.soon ? (
+                        <span className="rounded-[5px] bg-blue-500/12 px-1 py-[1px] text-[8.5px] font-bold uppercase tracking-[0.06em] text-blue-700/80">
+                          soon
+                        </span>
+                      ) : null}
+                    </span>
                     {active && (
                       <motion.span
                         layoutId="activeNavUnderline"
@@ -376,7 +379,7 @@ export default function App() {
                     className="btn-secondary-saas inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-blue-600" />
-                    <span className="hidden sm:inline">API key</span>
+                    <span className="hidden sm:inline">Session key</span>
                   </button>
                   <AnimatePresence>
                     {keyOpen && (
@@ -403,15 +406,6 @@ export default function App() {
                   </AnimatePresence>
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => setExportOpen(true)}
-                className="btn-secondary-saas inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold"
-              >
-                <Download className="h-3.5 w-3.5 text-blue-600" />
-                <span>Export</span>
-              </button>
 
               <button
                 type="button"
@@ -450,6 +444,15 @@ export default function App() {
                     >
                       <Icon className="h-3.5 w-3.5" />
                       {item.label}
+                      {item.soon ? (
+                        <span
+                          className={`ml-auto rounded-[5px] px-1 py-[1px] text-[8.5px] font-bold uppercase tracking-[0.06em] ${
+                            active ? 'bg-white/20 text-white' : 'bg-blue-500/12 text-blue-700/80'
+                          }`}
+                        >
+                          soon
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -470,7 +473,7 @@ export default function App() {
             >
               {activeTab === 'home' && <LandingView onNavigate={selectTab} />}
               {activeTab === 'personal' && (
-                <PersonalView personal={personal} onNavigateDeveloper={() => selectTab('api')} />
+                <ComingSoonView onNavigate={(tab) => selectTab(tab)} />
               )}
               {activeTab === 'playground' && (
                 <PlaygroundView

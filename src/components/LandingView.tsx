@@ -7,6 +7,7 @@ import {
   useTransform,
 } from 'framer-motion';
 import { ArrowRight, Code2, Lock } from 'lucide-react';
+import { CodeCard } from './CodeCard.tsx';
 
 type NavTab =
   | 'home'
@@ -240,9 +241,14 @@ export function LandingView({ onNavigate }: LandingViewProps) {
             </div>
 
             <div className="flex flex-1 flex-col p-7">
-              <h3 className="font-display text-[21px] font-semibold tracking-[-0.03em] text-[#0A1120]">
-                Precloak Personal
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-[21px] font-semibold tracking-[-0.03em] text-[#0A1120]">
+                  Precloak Personal
+                </h3>
+                <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.07em] text-blue-700">
+                  Coming soon
+                </span>
+              </div>
               <p className="mt-2 text-[14px] leading-[1.6] text-[#526077]">
                 Local browser protection for ChatGPT and Claude. Scan, preview, mask, and restore
                 without sending raw prompts to our servers.
@@ -269,7 +275,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
                   onClick={() => onNavigate('personal')}
                   className="group/link inline-flex items-center gap-1.5 text-[13.5px] font-medium text-blue-600 transition-colors hover:text-blue-800"
                 >
-                  Open Personal
+                  What is coming
                   <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover/link:translate-x-1" />
                 </button>
               </div>
@@ -440,17 +446,7 @@ export function LandingView({ onNavigate }: LandingViewProps) {
           </div>
 
           <div className="lg:col-span-7">
-            <div className="overflow-hidden rounded-[18px] border border-slate-900/[0.07] bg-[#0B1528] shadow-[0_18px_40px_-24px_rgba(11,21,40,0.55)]">
-              <div className="flex items-center gap-1.5 border-b border-white/10 px-4 py-2.5">
-                <span className="h-2 w-2 rounded-full bg-white/25" />
-                <span className="h-2 w-2 rounded-full bg-white/25" />
-                <span className="h-2 w-2 rounded-full bg-white/25" />
-                <span className="ml-2 font-mono text-[10.5px] text-white/45">your-app.ts</span>
-              </div>
-              <pre className="overflow-x-auto p-5 font-mono text-[11.5px] leading-6 text-sky-100/90">
-                {INTEGRATION_CODE}
-              </pre>
-            </div>
+            <CodeCard title="your-app.ts" hint="Copy and drop it in." code={INTEGRATION_CODE} />
             <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-[#7B8AA3]">
               <Lock className="h-3 w-3" />
               Secrets are never restorable — not by config, policy, or request.
