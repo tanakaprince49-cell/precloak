@@ -316,8 +316,8 @@ Then constrain what that key is allowed to do:
 ```bash
 curl -s -X PUT $PRECLOAK_URL/api/keys/key_abc123/policy \
   -H 'Content-Type: application/json' \
-  -d '{"enabledCategories":{"email":true,"phone":true,"payment_card":false},
-       "restoreCategories":["email"]}'
+  -d '{"policy":{"enabledCategories":{"email":true,"phone":true,"payment_card":false},
+                "restoreCategories":["email"]}}'
 ```
 
 Per-key policy is the lever you want for enterprise customers: one tenant may

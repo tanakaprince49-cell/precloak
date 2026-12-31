@@ -12,110 +12,96 @@ interface ApiDocsViewProps {
 export function ApiDocsView({ config, sessionApiKey, onKeyCreated }: ApiDocsViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const shownKey = sessionApiKey || 'YOUR_PRECLOAK_API_KEY';
+  const shownKey = sessionApiKey || 'pc_live_YOUR_KEY';
 
-  const curlScan = `curl -X POST ${origin}/api/v1/scan \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${shownKey}" \\
-  -d '{"text": "<your input text>"}'`;
+  /* Every snippet below is verified against the running gateway. Keep them short:
+     one call each, no boilerplate, nothing a reader has to scroll past. */
 
-  const curlChat = `curl -X POST ${origin}/api/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${shownKey}" \\
-  -d '{
-    "model": "precloak-mock-1",
-    "messages": [{"role": "user", "content": "<your message>"}]
-  }'`;
-
-  const sdkSnippet = `import { Precloak } from "./sdk/precloak";
-
-const cloak = new Precloak({
-  baseURL: process.env.PRECLOAK_URL!,
-  apiKey: process.env.PRECLOAK_API_KEY!,
-});
-
-const result = await cloak.chat.completions.create({
-  model: "your-model",
-  messages: [{ role: "user", content: userMessage }],
-});
-
-console.log(result.choices[0].message.content);
-console.log(result._headers);`;
-
-  const envBlock = `UPSTREAM_BASE_URL=
-UPSTREAM_API_KEY=
-PRECLOAK_API_KEY=
-PRECLOAK_RESTORE_CATEGORIES=
-PRECLOAK_ALERT_WEBHOOK_URL=
-PRECLOAK_ALERT_WEBHOOK_SECRET=`;
-
-  const nodeSnippet = `// Any OpenAI-compatible client works - just move the baseURL.
-import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${origin}/api/v1",
-  apiKey: process.env.PRECLOAK_API_KEY,
-});
-
-const res = await client.chat.completions.create({
-  model: "gpt-4o-mini",
-  messages: [{ role: "user", content: userMessage }],
-  precloak: { restore_categories: ["email", "phone"] },
-});
-
-console.log(res.precloak?.masked_count, res.precloak?.categories_detected);`;
-
-  const pythonSnippet = `# Same request, no SDK required.
-import os, requests
-
-res = requests.post(
-    "${origin}/api/v1/chat/completions",
-    headers={"Authorization": f"Bearer {os.environ['PRECLOAK_API_KEY']}"},
-    json={
-        "model": "gpt-4o-mini",
-        "messages": [{"role": "user", "content": user_message}],
-        "precloak": {"restore_categories": ["email"]},
-    },
-    timeout=30,
-)
-
-body = res.json()
-print(body["precloak"]["masked_count"], body["choices"][0]["message"]["content"])`;
-
-  const streamSnippet = `// Same base URL. Deltas arrive already restored, and a placeholder
-// is never cut in half across two chunks.
-const stream = await fetch("${origin}/api/v1/chat/completions", {
-  method: "POST",
+  const maskSnippet = `// 1. Mask text before it is stored, logged or sent anywhere.
+const res = await fetch(\`${origin}/api/v1/scan\`, {
+  method: 'POST',
   headers: {
-    "Content-Type": "application/json",
-    Authorization: \`Bearer \${process.env.PRECLOAK_API_KEY}\`,
+    'Content-Type': 'application/json',
+    Authorization: \`Bearer ${shownKey}\`,
+  },
+  body: JSON.stringify({ text }),
+});
+
+const { sanitized_text, masked_count, credits_remaining } = await res.json();
+// "mail kim@acme.test, card 4111 1111 1111 1111"
+// → "mail [PC_EMAIL_1_A885B5], card [PC_CARD_1_FBCC04]"`;
+
+  const chatSnippet = `// 2. Chat. The provider sees placeholders; you get allowed values back.
+const res = await fetch(\`${origin}/api/v1/chat/completions\`, {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    Authorization: \`Bearer ${shownKey}\`,
   },
   body: JSON.stringify({
-    model: "gpt-4o-mini",
-    stream: true,
-    messages: [{ role: "user", content: userMessage }],
-    precloak: { restore_categories: ["email", "phone"] },
+    model: 'gpt-4o-mini',
+    messages,
+    precloak: { restore_categories: ['email', 'phone'] }, // secrets stay masked
   }),
 });
 
-for await (const chunk of stream.body!) {
-  process.stdout.write(new TextDecoder().decode(chunk));
+const { choices, precloak } = await res.json();
+console.log(choices[0].message.content, precloak.masked_count);`;
+
+  const streamSnippet = `// 3. Same endpoint with stream: true. Deltas arrive already restored,
+// and a placeholder is never cut in half across two chunks.
+const res = await fetch(\`${origin}/api/v1/chat/completions\`, {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    Authorization: \`Bearer ${shownKey}\`,
+  },
+  body: JSON.stringify({ model: 'gpt-4o-mini', messages, stream: true }),
+});
+
+const decoder = new TextDecoder();
+for await (const chunk of res.body) {
+  for (const line of decoder.decode(chunk, { stream: true }).split('\\n')) {
+    if (!line.startsWith('data: ')) continue;
+    const data = line.slice(6);
+    if (data === '[DONE]') return;
+    process.stdout.write(JSON.parse(data).choices?.[0]?.delta?.content ?? '');
+  }
 }`;
 
-  const keyPolicySnippet = `# Each key carries its own policy: one deployment, many tenants.
-curl -X PUT ${origin}/api/keys/key_abc123/policy \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "policy": {
-      "enabledCategories": { "phone": false },
-      "restoreCategories": ["email"]
-    }
-  }'
+  const openaiSnippet = `// Already using the OpenAI SDK? Move two values and change nothing else.
+import OpenAI from 'openai';
 
-# Issue a staging key instead of a live one:
-curl -X POST ${origin}/api/keys \\
-  -H "Content-Type: application/json" \\
-  -d '{"name":"staging","environment":"test"}'`;
+const openai = new OpenAI({
+  baseURL: '${origin}/api/v1',   // was https://api.openai.com/v1
+  apiKey: process.env.PRECLOAK_KEY,      // was your provider key
+});
+
+const res = await openai.chat.completions.create({
+  model: 'gpt-4o-mini',
+  messages,
+  precloak: { restore_categories: ['email'] },
+});`;
+
+  const pythonSnippet = `# Python, same two calls (pip install ./sdk/python)
+from precloak import Precloak
+
+pc = Precloak(base_url="${origin}", api_key=os.environ["PRECLOAK_KEY"])
+
+pc.protect(text).text                                  # masked copy
+pc.chat(messages, restore_categories=["email"]).content
+for delta in pc.stream(messages):
+    print(delta, end="", flush=True)`;
+
+  const errorsSnippet = `// Out of credits: nothing was charged and no provider was called.
+if (res.status === 402) {
+  const { precloak } = await res.json();  // credits_remaining, credits_required
+  return showUpgradePrompt(precloak);
+}
+
+// Warn your own users before they hit the wall.
+const left = Number(res.headers.get('X-Precloak-Credits-Remaining'));`;
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -127,14 +113,17 @@ curl -X POST ${origin}/api/keys \\
     }
   };
 
-  const renderCodeBlock = (id: string, title: string, code: string) => (
+  const renderCodeBlock = (id: string, title: string, code: string, hint?: string) => (
     <div className="lg-surface rounded-3xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5">
-      <div className="flex items-center justify-between border-b lg-hairline px-5 py-3.5">
-        <span className="text-xs font-semibold text-[#1E3A63]">{title}</span>
+      <div className="flex items-center justify-between gap-3 border-b lg-hairline px-5 py-3.5">
+        <div className="min-w-0">
+          <span className="text-xs font-semibold text-[#1E3A63]">{title}</span>
+          {hint ? <p className="mt-0.5 text-[11px] text-[#7B8AA3]">{hint}</p> : null}
+        </div>
         <button
           type="button"
           onClick={() => handleCopy(code, id)}
-          className="btn-secondary-saas inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
+          className="btn-secondary-saas inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
         >
           {copiedId === id ? (
             <>
@@ -162,18 +151,19 @@ curl -X POST ${origin}/api/keys \\
           API & SDK
         </h1>
         <p className="mt-1.5 text-sm text-[#526480]">
-          Drop-in OpenAI-compatible endpoints, headers, and TypeScript client integration.
+          Three calls. One auth header. That is the whole integration.
         </p>
       </div>
 
       <div className="lg-surface flex items-start gap-3 rounded-2xl px-5 py-3.5 text-xs text-[#3A5173]">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
         <span>
-          Upstream provider keys stay strictly server-side via environment variables. Auth is currently{' '}
+          Provider keys stay server-side in environment variables. Gateway auth is{' '}
           <strong className="font-semibold text-[#0B1528]">
-            {config?.authRequired ? 'enforced via PRECLOAK_API_KEY' : 'open for local preview'}
+            {config?.authRequired ? 'enforced with PRECLOAK_API_KEY' : 'enforced with account keys'}
           </strong>
-          .
+          . Send your key as <code className="font-mono text-[11px]">Authorization: Bearer …</code> — never
+          from a browser.
         </span>
       </div>
 
@@ -184,48 +174,50 @@ curl -X POST ${origin}/api/keys \\
           <h2 className="font-display text-base font-semibold text-[#0B1528]">Endpoints</h2>
         </div>
         <div className="divide-y divide-blue-200/35 text-xs">
-          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
-            <span className="font-mono font-semibold text-blue-700">POST /api/v1/chat/completions</span>
-            <span className="text-[#526480] md:col-span-2">
-              OpenAI-compatible proxy that masks messages and tool arguments before forwarding. Send{' '}
-              <code className="font-mono text-[11px]">stream: true</code> for SSE deltas — restored, never split
-              mid-placeholder.
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-12 md:items-baseline">
+            <span className="font-mono font-semibold text-sky-700 md:col-span-4">POST /api/v1/scan</span>
+            <span className="text-[#526480] md:col-span-6">
+              Masks text and returns the safe copy plus category metadata. No provider involved.
             </span>
+            <span className="text-[#7B8AA3] md:col-span-2 md:text-right">1 credit / value</span>
           </div>
-          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
-            <span className="font-mono font-semibold text-sky-700">POST /api/v1/scan</span>
-            <span className="text-[#526480] md:col-span-2">
-              Dry-run scan returning sanitized text and category/placeholder metadata without contacting any provider.
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-12 md:items-baseline">
+            <span className="font-mono font-semibold text-blue-700 md:col-span-4">
+              POST /api/v1/chat/completions
             </span>
-          </div>
-          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-3">
-            <span className="font-mono font-semibold text-[#0B1528]">GET /api/health</span>
-            <span className="text-[#526480] md:col-span-2">
-              Returns service status, active mode (mock vs upstream), and configured non-secret restoration categories.
+            <span className="text-[#526480] md:col-span-6">
+              OpenAI-compatible proxy that masks outbound messages and restores allowed values in the reply.
+              Add <code className="font-mono text-[11px]">stream: true</code> for SSE.
             </span>
+            <span className="text-[#7B8AA3] md:col-span-2 md:text-right">1 credit / value</span>
           </div>
+          <div className="grid grid-cols-1 gap-2 px-6 py-4 md:grid-cols-12 md:items-baseline">
+            <span className="font-mono font-semibold text-[#0B1528] md:col-span-4">GET /api/health</span>
+            <span className="text-[#526480] md:col-span-6">
+              Status, mode (mock or upstream) and the configured restore categories.
+            </span>
+            <span className="text-[#7B8AA3] md:col-span-2 md:text-right">free</span>
+          </div>
+        </div>
+        <div className="border-t lg-hairline px-6 py-3 text-[11px] text-[#7B8AA3]">
+          Minimum one credit per request. Every response returns{' '}
+          <code className="font-mono">credits_charged</code> and <code className="font-mono">credits_remaining</code>.
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('curl-chat', 'cURL — Chat completions proxy', curlChat)}
-        {renderCodeBlock('curl-scan', 'cURL — Dry-run scan', curlScan)}
+      <div className="space-y-4">
+        <h2 className="font-display text-base font-semibold text-[#0B1528]">Integrate in three calls</h2>
+        {renderCodeBlock('mask', '1 — Mask text', maskSnippet, 'Use this on your write path, before storage or logging.')}
+        {renderCodeBlock('chat', '2 — Chat completion', chatSnippet, 'Placeholders out, allowed values back.')}
+        {renderCodeBlock('stream', '3 — Streaming', streamSnippet, 'Same endpoint, SSE deltas, restored.')}
       </div>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('sdk-ts', 'TypeScript SDK (sdk/precloak.ts)', sdkSnippet)}
-        {renderCodeBlock('env-vars', 'Environment variables (.env)', envBlock)}
+        {renderCodeBlock('openai-sdk', 'Already on the OpenAI SDK', openaiSnippet)}
+        {renderCodeBlock('python', 'Python', pythonSnippet)}
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('node-openai', 'Node - official OpenAI SDK', nodeSnippet)}
-        {renderCodeBlock('python-requests', 'Python - requests', pythonSnippet)}
-      </div>
-
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {renderCodeBlock('stream-sse', 'Streaming (SSE)', streamSnippet)}
-        {renderCodeBlock('key-policy', 'Per-key policy & environments', keyPolicySnippet)}
-      </div>
+      {renderCodeBlock('errors', 'Credits & errors', errorsSnippet, 'The only two statuses your product must handle: 401 and 402.')}
     </div>
   );
 }

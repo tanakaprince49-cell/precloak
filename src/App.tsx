@@ -508,7 +508,10 @@ export default function App() {
                       : 'Create your account to get an API key and API setup'
                   }
                   onSignedIn={() => {
-                    if (activeTab === 'api') selectTab('dashboard');
+                    // Stay where they were headed: the dashboard gate opens the
+                    // dashboard, the API gate opens the docs (which include key
+                    // creation). No surprise redirects.
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                 />
               )}

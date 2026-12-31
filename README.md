@@ -12,6 +12,8 @@
 3 snippets, 2 error cases. Hand it to a developer or a coding agent instead of the
 full README. Setup and deployment: [`INSTALL.md`](./INSTALL.md).
 
+![Integrate in three calls](docs/screenshots/site-landing-integrate.png)
+
 ---
 
 ## Two products, one engine
