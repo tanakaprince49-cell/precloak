@@ -69,6 +69,30 @@ const TABS: Array<{ id: PortalTab; label: string; icon: typeof BarChart3 }> = [
 
 const RANGES = [7, 14, 30] as const;
 
+/** Shapes mirrored keys like the server's list so the table can render either. */
+function mirroredKeysAsList(
+  keys: Array<{
+    id: string;
+    name: string;
+    prefix: string;
+    environment: 'live' | 'test';
+    scopes: string[];
+    createdAt: string;
+  }>
+): AccountKey[] {
+  return keys.map((key) => ({
+    id: key.id,
+    name: key.name,
+    prefix: key.prefix,
+    environment: key.environment,
+    scopes: key.scopes,
+    requestCount: 0,
+    lastUsedAt: null,
+    status: 'active' as const,
+    createdAt: key.createdAt,
+  }));
+}
+
 function formatNumber(value: number): string {
   return value.toLocaleString('en-US');
 }
@@ -278,7 +302,13 @@ function OverviewPanel({
   );
 }
 
-function KeysPanel({ onCredits }: { onCredits: () => void }) {
+function KeysPanel({
+  onCredits,
+  account,
+}: {
+  onCredits: () => void;
+  account: ReturnType<typeof useAccount>;
+}) {
   const [keys, setKeys] = useState<AccountKey[]>([]);
   const [name, setName] = useState('');
   const [environment, setEnvironment] = useState<'live' | 'test'>('live');
@@ -290,12 +320,21 @@ function KeysPanel({ onCredits }: { onCredits: () => void }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/account/keys', { cache: 'no-store' });
-      if (res.ok) setKeys(((await res.json()) as { keys: AccountKey[] }).keys);
+      let res = await fetch('/api/account/keys', { cache: 'no-store' });
+      if (res.status === 401 && (await account.ensureServerSession())) {
+        // The process forgot this account; the restore replayed its keys too.
+        res = await fetch('/api/account/keys', { cache: 'no-store' });
+      }
+      if (res.ok) {
+        setKeys(((await res.json()) as { keys: AccountKey[] }).keys);
+        return;
+      }
+      // Offline or unrestorable: show what this browser remembers.
+      setKeys(mirroredKeysAsList(account.mirroredKeys()));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [account]);
 
   useEffect(() => {
     void load();
@@ -306,16 +345,48 @@ function KeysPanel({ onCredits }: { onCredits: () => void }) {
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch('/api/account/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim() || 'Default key', environment, scopes: ['scan', 'chat'] }),
+      const payload = JSON.stringify({
+        name: name.trim() || 'Default key',
+        environment,
+        scopes: ['scan', 'chat'],
       });
-      const data = (await res.json()) as { secret?: string; error?: { message: string } };
-      if (!res.ok || !data.secret) {
+      const send = () =>
+        fetch('/api/account/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+        });
+
+      let res = await send();
+      if (res.status === 401 && (await account.ensureServerSession())) {
+        res = await send();
+      }
+
+      const data = (await res.json()) as {
+        secret?: string;
+        key?: { id: string; prefix: string; createdAt: string };
+        error?: { message: string };
+      };
+      if (!res.ok || !data.secret || !data.key) {
         setError(data.error?.message ?? 'Could not create the key.');
         return;
       }
+
+      // Keep the secret in this browser's mirror so the key survives a restart
+      // and can be handed back to the server with the account.
+      account.rememberKeys([
+        ...account.mirroredKeys(),
+        {
+          id: data.key.id,
+          name: name.trim() || 'Default key',
+          prefix: data.key.prefix,
+          environment,
+          scopes: ['scan', 'chat'],
+          secret: data.secret,
+          createdAt: data.key.createdAt,
+        },
+      ]);
+
       setSecret(data.secret);
       setName('');
       await load();
@@ -328,6 +399,7 @@ function KeysPanel({ onCredits }: { onCredits: () => void }) {
 
   const revoke = async (id: string) => {
     await fetch(`/api/account/keys/${id}`, { method: 'DELETE' });
+    account.rememberKeys(account.mirroredKeys().filter((key) => key.id !== id));
     await load();
   };
 
@@ -638,12 +710,14 @@ function SettingsPanel({
   account,
   onSave,
   onSignOut,
+  onForget,
   saving,
   note,
 }: {
   account: AccountSummary;
   onSave: (patch: { workspace?: string; lowCreditAlertPct?: number }) => void;
   onSignOut: () => void;
+  onForget: () => void;
   saving: boolean;
   note: string | null;
 }) {
@@ -707,13 +781,26 @@ function SettingsPanel({
           Signed in since {new Date(account.createdAt).toLocaleDateString()}. Your session cookie is
           httpOnly and lasts 30 days.
         </p>
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-900/[0.09] bg-white/70 px-3 py-2 text-[12px] font-semibold text-[#64748B] transition-colors hover:border-red-300 hover:text-red-600"
-        >
-          <LogOut className="h-3.5 w-3.5" /> Sign out
-        </button>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/[0.09] bg-white/70 px-3 py-2 text-[12px] font-semibold text-[#64748B] transition-colors hover:border-red-300 hover:text-red-600"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign out
+          </button>
+          <button
+            type="button"
+            onClick={onForget}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/[0.09] bg-white/70 px-3 py-2 text-[12px] font-semibold text-[#64748B] transition-colors hover:border-red-300 hover:text-red-600"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Forget this browser
+          </button>
+        </div>
+        <p className="mt-2 text-[10.5px] leading-relaxed text-[#8497B3]">
+          This browser keeps a copy of your account so it survives a restart — signing out keeps it,
+          forgetting deletes it, including the keys stored here.
+        </p>
       </section>
     </div>
   );
@@ -915,7 +1002,7 @@ export function AccountPortal({
                 loading={loading}
               />
             ) : null}
-            {tab === 'keys' ? <KeysPanel onCredits={() => setTab('overview')} /> : null}
+            {tab === 'keys' ? <KeysPanel onCredits={() => setTab('overview')} account={account} /> : null}
             {tab === 'logs' ? <LogsPanel onCredits={() => setTab('overview')} /> : null}
             {tab === 'billing' ? (
               <BillingPanel
@@ -932,6 +1019,10 @@ export function AccountPortal({
                 account={current}
                 onSave={saveSettings}
                 onSignOut={onSignOut}
+                onForget={() => {
+                  account.forget();
+                  onSignOut();
+                }}
                 saving={saving}
                 note={settingsNote}
               />

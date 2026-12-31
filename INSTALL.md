@@ -378,6 +378,7 @@ A five-item checklist:
 | `UPSTREAM_API_KEY` | — | Provider key, server-side only |
 | `UPSTREAM_TIMEOUT_MS` | `15000` | Upstream request timeout |
 | `PRECLOAK_RESTORE_CATEGORIES` | empty | Default restore allowlist, e.g. `email,phone` |
+| `PRECLOAK_SESSION_SECRET` | derived | Signs restore tokens. Set it in production — see §9 |
 | `PRECLOAK_ALERT_WEBHOOK_URL` / `_SECRET` | — | High-severity alert webhook, HMAC-SHA256 signed |
 | `NODE_ENV` | `development` | `production` serves `dist/` from `server.ts` |
 
@@ -400,19 +401,35 @@ PRECLOAK_KEY=demo_key_1234567890 node examples/saas-quickstart.mjs
 ## 9. State and scaling — the one thing that will bite you
 
 Accounts, sessions, API keys, credit balances and logs live in the gateway
-process. That is deliberate for this build (no database to operate), and it has
-consequences:
+process. Nobody wants a database to run a gateway, so this build pairs that with
+a **browser mirror**: the portal keeps a copy of the account (profile, balance,
+keys, and a signed restore token) in `localStorage`, and hands it back through
+`POST /api/auth/restore` whenever the server no longer recognises the session.
 
-- **Run one replica.** Two instances behind a load balancer means a session
-  created on A is unknown to B, and two independent credit balances.
-- **Restarts reset balances.** Give the container a restart policy, and treat a
-  deploy as a balance reset until the store is persistent.
-- Throughput is fine for a per-request proxy — the process is stateless per
-  request apart from the stores, so a single container handles a lot of traffic.
+What that means in practice:
+
+- **Accounts and keys survive a restart or a serverless cold start**, as long as
+  the browser is the same one that created them. Signing out keeps the mirror;
+  *Forget this browser* deletes it, keys included.
+- **You must set a stable `PRECLOAK_SESSION_SECRET`** (any long random string) in
+  production. Restore tokens are HMAC-signed with it, or with `PRECLOAK_API_KEY`
+  if that is set. With neither, a random per-process secret is used and every
+  restart silently invalidates tokens — the same disappearing act, back again.
+  ```bash
+  openssl rand -hex 32   # → PRECLOAK_SESSION_SECRET
+  ```
+- **A different browser or device starts empty.** The mirror is per browser; the
+  server only knows the account once that browser restores it.
+- **Run one replica.** Two instances behind a load balancer mean a session
+  created on A is unknown to B, and two independent credit balances, even though
+  either can verify a restore token.
+- The mirror is a convenience, not a security boundary: anything running on the
+  origin can read `localStorage`. Server-side keys are still SHA-256 digests, and
+  secrets remain non-restorable in responses.
 
 The next step for production is a Postgres-backed store behind the same
-`AccountStore` interface (`src/lib/account/store.ts`) — that is the only file
-that needs to change to make balances durable and horizontal scaling safe.
+`AccountStore` interface (`src/lib/account/store.ts`) — that is the file that
+makes balances durable for real, across devices, without the mirror.
 
 ---
 

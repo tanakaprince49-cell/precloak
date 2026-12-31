@@ -175,6 +175,52 @@ export class ApiKeyStore {
     }
   }
 
+  /**
+   * Re-creates a key from a browser mirror after the process forgot it.
+   *
+   * The client sends the secret it was given at creation time; only its digest is
+   * stored here, exactly as `issue()` would have done. The id is preserved so the
+   * mirror, the logs and the dashboard keep pointing at the same key.
+   */
+  restoreKey(input: {
+    id: string;
+    accountId: string;
+    name: string;
+    prefix: string;
+    secret: string;
+    environment?: KeyEnvironment;
+    scopes?: ApiKeyScope[];
+    createdAt?: string;
+    requestCount?: number;
+    lastUsedAt?: string | null;
+  }): boolean {
+    if (!input.id || !input.accountId || !input.secret) return false;
+
+    const existing = this.keys.find((key) => key.id === input.id);
+    if (existing) {
+      // Already known: never overwrite a live record from client state.
+      if (!existing.accountId) existing.accountId = input.accountId;
+      return true;
+    }
+
+    const environment: KeyEnvironment = input.environment === 'test' ? 'test' : 'live';
+    this.keys.push({
+      id: input.id,
+      name: (input.name || 'Restored key').trim().slice(0, 80),
+      prefix: input.prefix || input.secret.slice(0, environment.length + 11),
+      hash: sha256(input.secret).toString('hex'),
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      lastUsedAt: input.lastUsedAt ?? null,
+      requestCount: Math.max(0, Math.trunc(input.requestCount ?? 0)),
+      revokedAt: null,
+      scopes: input.scopes && input.scopes.length > 0 ? [...input.scopes] : [...API_KEY_SCOPES],
+      environment,
+      policy: {},
+      accountId: input.accountId,
+    });
+    return true;
+  }
+
   /** Keys owned by one account, newest first. */
   listForAccount(accountId: string): PublicApiKey[] {
     return this.keys.filter((key) => key.accountId === accountId).map(toPublic);

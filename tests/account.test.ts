@@ -6,6 +6,7 @@ import { accountStore } from '../src/lib/account/store.ts';
 import { apiKeyStore } from '../src/lib/precloak/apiKeys.ts';
 import { resetThrottle } from '../src/lib/account/auth.ts';
 import { resetSignupThrottle } from '../src/lib/account/routes.ts';
+import { resetRestoreSecret, signRestoreToken, verifyRestoreToken } from '../src/lib/account/token.ts';
 
 let server: http.Server;
 let baseUrl: string;
@@ -242,5 +243,122 @@ describe('Account key ownership', () => {
     expect(patched.body.account.settings.workspace).toBe('Acme production');
     expect(patched.body.account.passwordHash).toBeUndefined();
     expect(patched.body.account.salt).toBeUndefined();
+  });
+});
+
+describe('Account restore after the process forgets it', () => {
+  it('signs a token that verifies, and rejects tampering', () => {
+    const token = signRestoreToken('acct_abc123', 'founder@acme.test');
+    expect(verifyRestoreToken(token)).toMatchObject({ accountId: 'acct_abc123', email: 'founder@acme.test' });
+
+    const [payload, signature] = token.split('.');
+    // Flip one character of the signature: verification must fail.
+    const tampered = `${payload}.${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
+    expect(verifyRestoreToken(tampered)).toBeNull();
+    expect(verifyRestoreToken('nonsense')).toBeNull();
+    expect(verifyRestoreToken(undefined)).toBeNull();
+    resetRestoreSecret();
+  });
+
+  it('gives an account back with its keys and balance after a wipe', async () => {
+    const signup = await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: EMAIL, name: 'Tanaka', password: PASSWORD }),
+    });
+    expect(signup.status).toBe(201);
+    const restoreToken = signup.body.restoreToken as string;
+    expect(typeof restoreToken).toBe('string');
+
+    const issued = await api('/api/account/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'production', environment: 'live', scopes: ['scan', 'chat'] }),
+    });
+    expect(issued.status).toBe(201);
+    const secret = issued.body.secret as string;
+    const keyId = issued.body.key.id as string;
+    const keyPrefix = issued.body.key.prefix as string;
+
+    // Spend a credit so the balance is not the starter number.
+    const scan = await api('/api/v1/scan', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ text: 'mail kim@acme.test card 4111 1111 1111 1111' }),
+    });
+    expect(scan.status).toBe(200);
+    expect(scan.body.credits_remaining).toBe(2498);
+
+    // Simulate a redeploy: memory is gone, the cookie points at nothing.
+    accountStore.reset();
+    apiKeyStore.reset();
+    cookie = '';
+    expect((await api('/api/auth/me')).status).toBe(401);
+
+    const restored = await api('/api/auth/restore', {
+      method: 'POST',
+      body: JSON.stringify({
+        restoreToken,
+        state: {
+          name: 'Tanaka',
+          credits: 2498,
+          creditsGranted: 2500,
+          creditsUsed: 2,
+          settings: { workspace: 'Acme AI', lowCreditAlertPct: 25 },
+          keys: [
+            {
+              id: keyId,
+              name: 'production',
+              prefix: keyPrefix,
+              environment: 'live',
+              scopes: ['scan', 'chat'],
+              secret,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+      }),
+    });
+
+    expect(restored.status).toBe(201);
+    expect(restored.body.restored).toBe(true);
+    expect(restored.body.account.credits).toBe(2498);
+    expect(restored.body.account.settings.workspace).toBe('Acme AI');
+    expect(restored.body.keys).toHaveLength(1);
+    expect(restored.headers.get('set-cookie')).toContain('HttpOnly');
+    // The mirror's secret is re-hashed, never echoed back.
+    expect(JSON.stringify(restored.body)).not.toContain(secret);
+
+    // The session works again, and so does the key that came back with it.
+    expect((await api('/api/auth/me')).body.account.email).toBe(EMAIL);
+    const after = await api('/api/v1/scan', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ text: 'mail kim@acme.test' }),
+    });
+    expect(after.status).toBe(200);
+    expect(after.body.credits_remaining).toBe(2497);
+  });
+
+  it('refuses to restore without a valid token, and never mutates a live account', async () => {
+    const bad = await api('/api/auth/restore', {
+      method: 'POST',
+      body: JSON.stringify({ restoreToken: 'forged.token', state: { credits: 999999 } }),
+    });
+    expect(bad.status).toBe(401);
+    expect(bad.body.error.code).toBe('invalid_restore_token');
+
+    const signup = await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: EMAIL, name: 'Tanaka', password: PASSWORD }),
+    });
+    const restoreToken = signup.body.restoreToken as string;
+
+    // The account still exists: replaying the mirror must not overwrite its balance.
+    const replay = await api('/api/auth/restore', {
+      method: 'POST',
+      body: JSON.stringify({ restoreToken, state: { credits: 999999, creditsGranted: 999999 } }),
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.body.restored).toBe(false);
+    expect(replay.body.account.credits).toBe(2500);
   });
 });

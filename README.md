@@ -150,8 +150,14 @@ curl -s localhost:3000/api/account/keys -b cookies.txt \
 
 Sessions live in an httpOnly, SameSite=Lax cookie (30 days); passwords are scrypt-hashed with a
 per-account salt and compared in constant time; sign-in is throttled after repeated failures and
-sign-up is capped per IP. Account state is in-memory by design for this build — run one container per
-environment (see *Production build & deployment*) so balances stay consistent.
+sign-up is capped per IP.
+
+Account state is in-memory in the gateway — no database to run — paired with a **browser mirror**:
+the portal keeps your profile, balance and keys in `localStorage` plus a signed restore token, and
+replays it to `POST /api/auth/restore` when a restart or a serverless cold start has forgotten you.
+So your account and keys survive redeploys on the same browser; *Forget this browser* deletes them.
+Set a stable `PRECLOAK_SESSION_SECRET` in production (the tokens are signed with it) and run one
+replica — details in [`INSTALL.md`](./INSTALL.md) §9.
 
 ![API keys](docs/screenshots/portal-keys.png)
 

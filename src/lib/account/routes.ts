@@ -14,6 +14,7 @@ import {
 } from './auth.ts';
 import { currentAccount, requireAccount } from './meter.ts';
 import { accountStore } from './store.ts';
+import { signRestoreToken, verifyRestoreToken } from './token.ts';
 import { CREDIT_PACKS } from './types.ts';
 
 /**
@@ -82,7 +83,13 @@ export function registerAccountRoutes(app: Express): void {
 
     const session = accountStore.createSession(created.account.id);
     setSessionCookie(res, session.token);
-    res.status(201).json({ account: created.account, session: { expiresAt: session.expiresAt } });
+    res.status(201).json({
+      account: created.account,
+      session: { expiresAt: session.expiresAt },
+      // The browser mirrors its account; this token lets it hand the account back
+      // after a restart, without the server keeping a database.
+      restoreToken: signRestoreToken(created.account.id, created.account.email),
+    });
   });
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
@@ -118,7 +125,12 @@ export function registerAccountRoutes(app: Express): void {
     clearAttempts(throttleKey);
     const session = accountStore.createSession(account.id);
     setSessionCookie(res, session.token);
-    res.json({ account: accountStore.publicView(account.id), session: { expiresAt: session.expiresAt } });
+    const publicAccount = accountStore.publicView(account.id)!;
+    res.json({
+      account: publicAccount,
+      session: { expiresAt: session.expiresAt },
+      restoreToken: signRestoreToken(publicAccount.id, publicAccount.email),
+    });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
@@ -136,6 +148,87 @@ export function registerAccountRoutes(app: Express): void {
       return;
     }
     res.json({ account });
+  });
+
+  /**
+   * Puts the account (and its keys) back after the process forgot them.
+   *
+   * The browser is the only durable place this build has, so the portal mirrors
+   * its own account in localStorage and replays it here. Only a client holding a
+   * valid signed token for that account id can do this, and an account that still
+   * exists on the server is never modified — server state wins.
+   */
+  app.post('/api/auth/restore', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      restoreToken?: unknown;
+      state?: {
+        name?: unknown;
+        credits?: unknown;
+        creditsGranted?: unknown;
+        creditsUsed?: unknown;
+        plan?: unknown;
+        createdAt?: unknown;
+        settings?: { workspace?: unknown; lowCreditAlertPct?: unknown };
+        keys?: unknown;
+      };
+    };
+
+    const claim = verifyRestoreToken(body.restoreToken);
+    if (!claim) {
+      res.status(401).json({
+        error: { message: 'This account can no longer be restored here.', type: 'authentication_error', code: 'invalid_restore_token' },
+      });
+      return;
+    }
+
+    const state = body.state ?? {};
+    const num = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
+
+    const restored = accountStore.restore({
+      id: claim.accountId,
+      email: claim.email,
+      name: typeof state.name === 'string' ? state.name : '',
+      credits: num(state.credits, 0),
+      creditsGranted: num(state.creditsGranted, 0),
+      creditsUsed: num(state.creditsUsed, 0),
+      plan: state.plan === 'team' ? 'team' : 'trial',
+      createdAt: typeof state.createdAt === 'string' ? state.createdAt : undefined,
+      settings: {
+        workspace: typeof state.settings?.workspace === 'string' ? state.settings.workspace : undefined,
+        lowCreditAlertPct: num(state.settings?.lowCreditAlertPct, 20),
+      },
+    });
+
+    // Re-seat this account's keys from the mirror. Secrets are re-hashed here and
+    // never stored in the clear; a key that already exists is left untouched.
+    const rawKeys = Array.isArray(state.keys) ? state.keys.slice(0, 10) : [];
+    for (const candidate of rawKeys) {
+      const key = candidate as Record<string, unknown>;
+      if (typeof key?.id !== 'string' || typeof key?.secret !== 'string') continue;
+      apiKeyStore.restoreKey({
+        id: key.id,
+        accountId: claim.accountId,
+        name: typeof key.name === 'string' ? key.name : 'Restored key',
+        prefix: typeof key.prefix === 'string' ? key.prefix : '',
+        secret: key.secret,
+        environment: key.environment === 'test' ? 'test' : 'live',
+        scopes: Array.isArray(key.scopes)
+          ? (key.scopes.filter((scope) => scope === 'scan' || scope === 'chat') as ApiKeyScope[])
+          : undefined,
+        createdAt: typeof key.createdAt === 'string' ? key.createdAt : undefined,
+      });
+    }
+
+    const session = accountStore.createSession(restored.account.id);
+    setSessionCookie(res, session.token);
+
+    res.status(restored.created ? 201 : 200).json({
+      account: restored.account,
+      restored: restored.created,
+      keys: apiKeyStore.listForAccount(restored.account.id),
+      session: { expiresAt: session.expiresAt },
+      restoreToken: signRestoreToken(restored.account.id, restored.account.email),
+    });
   });
 
   /* -------------------------------------------------------------- overview */

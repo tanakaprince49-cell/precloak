@@ -100,6 +100,63 @@ export class AccountStore {
     return { ok: true, account: toPublic(account) };
   }
 
+  /**
+   * Puts an account back after the process forgot it.
+   *
+   * Used by `POST /api/auth/restore` with a signed restore token. When the account
+   * already exists nothing is overwritten — server state always wins over the
+   * browser mirror. Balance is only adopted when the account is genuinely new,
+   * which is the honest approximation: without a database, the last balance the
+   * browser saw is the best number available.
+   */
+  restore(params: {
+    id: string;
+    email: string;
+    name: string;
+    credits: number;
+    creditsGranted: number;
+    creditsUsed: number;
+    plan?: 'trial' | 'team';
+    settings?: Partial<AccountSettings>;
+    createdAt?: string;
+  }): { account: PublicAccount; created: boolean } {
+    const existing = this.findById(params.id);
+    if (existing) return { account: toPublic(existing), created: false };
+
+    const email = params.email.trim().toLowerCase();
+    const clash = this.findByEmail(email);
+    if (clash) return { account: toPublic(clash), created: false };
+
+    const credits = Number.isFinite(params.credits) ? Math.max(0, Math.trunc(params.credits)) : STARTER_CREDITS;
+    const granted = Number.isFinite(params.creditsGranted)
+      ? Math.max(credits, Math.trunc(params.creditsGranted))
+      : Math.max(credits, STARTER_CREDITS);
+
+    const account: Account = {
+      id: params.id,
+      email,
+      name: (params.name || email.split('@')[0]).slice(0, 60),
+      createdAt: params.createdAt ?? new Date().toISOString(),
+      passwordHash: '',
+      salt: '',
+      plan: params.plan === 'team' ? 'team' : 'trial',
+      credits,
+      creditsGranted: granted,
+      creditsUsed: Number.isFinite(params.creditsUsed)
+        ? Math.max(0, Math.trunc(params.creditsUsed))
+        : Math.max(0, granted - credits),
+      settings: {
+        lowCreditAlertPct: params.settings?.lowCreditAlertPct ?? 20,
+        workspace: params.settings?.workspace ?? 'Default workspace',
+      },
+    };
+
+    this.accounts.unshift(account);
+    this.usage.set(account.id, new Map());
+    this.logs.set(account.id, []);
+    return { account: toPublic(account), created: true };
+  }
+
   findById(id: string): Account | null {
     return this.accounts.find((account) => account.id === id) ?? null;
   }
