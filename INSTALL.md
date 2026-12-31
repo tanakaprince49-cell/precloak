@@ -398,6 +398,17 @@ PRECLOAK_KEY=demo_key_1234567890 node examples/saas-quickstart.mjs
 
 ---
 
+## 8b. Browser callers need CORS
+
+Node, Python and serverless callers need nothing. A **browser** — a front-end app, an AI Studio
+preview, a static demo — is refused until you name its origin:
+
+```bash
+PRECLOAK_ALLOWED_ORIGINS=https://aistudio.google.com,https://*.vercel.app
+```
+
+Exact origins, or a `*` subdomain wildcard. Unset means closed (no `Access-Control-Allow-Origin`).
+
 ## 9. State and scaling — the one thing that will bite you
 
 Accounts, sessions, API keys, credit balances and logs live in the gateway

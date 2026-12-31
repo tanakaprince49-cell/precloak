@@ -495,3 +495,57 @@ describe('Protected by Precloak badge', () => {
     expect(status.body.site.domain).toBe('app.acme.test');
   });
 });
+
+describe('CORS for browser callers', () => {
+  const open = (allowedOrigins: string[]) => {
+    const app = createPrecloakApp({ mockMode: true, allowedOrigins });
+    return new Promise<{ url: string; close: () => void }>((resolve) => {
+      const server = app.listen(0, '127.0.0.1', () => {
+        resolve({
+          url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          close: () => server.close(),
+        });
+      });
+    });
+  };
+
+  it('is closed by default, so a key is not exposed to every page', async () => {
+    const gateway = await open([]);
+    const preflight = await fetch(`${gateway.url}/api/v1/scan`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://aistudio.google.com', 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(403);
+    expect((await preflight.json()).error.code).toBe('origin_not_allowed');
+    gateway.close();
+  });
+
+  it('answers preflight and echoes back an allowlisted origin', async () => {
+    const gateway = await open(['https://aistudio.google.com']);
+    const preflight = await fetch(`${gateway.url}/api/v1/scan`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://aistudio.google.com', 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('https://aistudio.google.com');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('authorization');
+    expect(preflight.headers.get('vary')).toContain('Origin');
+
+    // A different origin on the same gateway gets nothing.
+    const other = await fetch(`${gateway.url}/api/v1/scan`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.test', 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(other.status).toBe(403);
+    gateway.close();
+  });
+
+  it('supports a subdomain wildcard', async () => {
+    const gateway = await open(['https://*.vercel.app']);
+    const res = await fetch(`${gateway.url}/api/badge/status?site=site_x`, {
+      headers: { Origin: 'https://linkup-abc.vercel.app' },
+    });
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://linkup-abc.vercel.app');
+    gateway.close();
+  });
+});

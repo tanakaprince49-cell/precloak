@@ -325,6 +325,8 @@ export interface GatewayRuntimeOptions {
   mockMode?: boolean;
   restoreCategories?: DetectionCategory[];
   upstreamTimeoutMs?: number;
+  /** Extra origins allowed to call the API from a browser. `*` allows any. */
+  allowedOrigins?: string[];
 }
 
 function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
@@ -350,6 +352,19 @@ function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
       ? parsedTimeout
       : DEFAULT_TIMEOUT_MS);
 
+  /**
+   * Browser callers (a front-end app, a preview iframe, a local demo) need CORS.
+   * Node callers never do. Closed by default: an origin is only allowed if the
+   * operator names it, so adding a key does not quietly expose the gateway to
+   * every page on the internet.
+   */
+  const allowedOrigins = (
+    overrides?.allowedOrigins ??
+    (process.env.PRECLOAK_ALLOWED_ORIGINS ?? '').split(',')
+  )
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   return {
     apiKey,
     upstreamBaseUrl,
@@ -357,7 +372,31 @@ function readRuntimeConfig(overrides?: GatewayRuntimeOptions) {
     mockMode,
     restoreCategories,
     upstreamTimeoutMs,
+    allowedOrigins,
   };
+}
+
+/**
+ * Resolve a request's Origin against the allowlist.
+ * Returns the value to echo back, or null when the request must not be allowed.
+ */
+function matchAllowedOrigin(origin: string, allowed: string[]): string | null {
+  if (!origin || allowed.length === 0) return null;
+  if (allowed.includes('*')) return '*';
+  const normalised = origin.replace(/\/+$/, '');
+  if (allowed.includes(normalised)) return normalised;
+  // Subdomain wildcard: https://*.example.com
+  for (const entry of allowed) {
+    if (!entry.includes('*')) continue;
+    const [scheme, host] = entry.split('://');
+    if (!host) continue;
+    const suffix = host.replace(/^\*/, '');
+    if (normalised === `${scheme}://${host.replace('*', '')}`) return normalised;
+    if (normalised.startsWith(`${scheme}://`) && normalised.slice(scheme.length + 3).endsWith(suffix)) {
+      return normalised;
+    }
+  }
+  return null;
 }
 
 /**
@@ -405,6 +444,50 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+
+  // CORS for browser callers, allowlisted per origin. Preflight is answered
+  // before auth so a browser can even ask the question.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.header('origin');
+    if (!origin) {
+      next();
+      return;
+    }
+
+    const allowed = matchAllowedOrigin(origin, readRuntimeConfig(options).allowedOrigins);
+    if (!allowed) {
+      // State it plainly instead of letting the browser report a mystery.
+      if (req.method === 'OPTIONS') {
+        res.status(403).json({
+          error: {
+            message: `Origin ${origin} is not allowed. Add it to PRECLOAK_ALLOWED_ORIGINS.`,
+            type: 'invalid_request_error',
+            code: 'origin_not_allowed',
+          },
+        });
+        return;
+      }
+      next();
+      return;
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', allowed);
+    res.setHeader('Vary', 'Origin');
+    if (allowed !== '*') res.setHeader('Access-Control-Allow-Credentials', 'true');
+
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'authorization,content-type,x-api-key,stripe-signature'
+      );
+      res.setHeader('Access-Control-Max-Age', '600');
+      res.status(204).end();
+      return;
+    }
+
     next();
   });
 
