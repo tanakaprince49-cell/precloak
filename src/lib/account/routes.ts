@@ -13,6 +13,7 @@ import {
   verifyPassword,
 } from './auth.ts';
 import { currentAccount, requireAccount } from './meter.ts';
+import { siteStore } from '../badge/sites.ts';
 import { accountStore } from './store.ts';
 import { signRestoreToken, verifyRestoreToken } from './token.ts';
 import { CREDIT_PACKS } from './types.ts';
@@ -307,6 +308,43 @@ export function registerAccountRoutes(app: Express): void {
   });
 
   /* ---------------------------------------------------------------- billing */
+
+  /* -------------------------------------------------------- badge / sites */
+
+  /** Sites that may display the "Protected by Precloak" badge. */
+  app.get('/api/account/sites', requireAccount, (req: Request, res: Response) => {
+    const account = currentAccount(req)!;
+    res.json({ sites: siteStore.listForAccount(account.id) });
+  });
+
+  app.post('/api/account/sites', requireAccount, (req: Request, res: Response) => {
+    const account = currentAccount(req)!;
+    const body = (req.body ?? {}) as { label?: unknown; domain?: unknown };
+
+    const created = siteStore.create(account.id, {
+      label: typeof body.label === 'string' ? body.label : undefined,
+      domain: typeof body.domain === 'string' ? body.domain : undefined,
+    });
+    if (!created.ok) {
+      res.status(400).json({
+        error: { message: created.error, type: 'invalid_request_error', code: 'validation_error' },
+      });
+      return;
+    }
+    res.status(201).json({ site: created.site });
+  });
+
+  app.delete('/api/account/sites/:id', requireAccount, (req: Request, res: Response) => {
+    const account = currentAccount(req)!;
+    const removed = siteStore.remove(account.id, req.params.id);
+    if (!removed) {
+      res.status(404).json({
+        error: { message: 'Site not found.', type: 'invalid_request_error', code: 'not_found' },
+      });
+      return;
+    }
+    res.json({ deleted: true });
+  });
 
   app.post('/api/account/topup', requireAccount, (req: Request, res: Response) => {
     const account = currentAccount(req)!;

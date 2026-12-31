@@ -163,6 +163,30 @@ replica — details in [`INSTALL.md`](./INSTALL.md) §9.
 
 ---
 
+## The "Protected by Precloak" badge
+
+Customers put one tag on their site and their visitors get a small pill in the corner:
+
+```html
+<script src="https://your-gateway/badge.js" data-site="site_xxx" data-theme="auto" async></script>
+```
+
+![Badge on a customer site](docs/screenshots/saas-demo-protected.png)
+
+The pill links to `/verify?site=…`, a public, no-login page that reports *this account's* totals —
+requests screened, values masked — so the seal is backed by real traffic rather than a copied
+image. An unknown id says "not connected to anything", which is the point.
+
+Widget rules, borrowed from badges that survive real websites: closed shadow root, `all: initial`,
+inline SVG only, no fonts, no images, no tracking, dismissible with the choice remembered, and it
+follows the visitor's light/dark preference. Served from the API (`GET /badge.js`), so it works on
+any host including serverless.
+
+Register a domain under **Dashboard → Badge**; up to five per account. Runnable demo, including the
+side-by-side "what the provider received" view: [`examples/saas-demo`](./examples/saas-demo/README.md).
+
+---
+
 ## How the request pipeline works
 
 ```text

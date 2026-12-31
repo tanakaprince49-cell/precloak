@@ -93,6 +93,14 @@ pc.chat(messages, restore_categories=["email"]).content
 for delta in pc.stream(messages):
     print(delta, end="", flush=True)`;
 
+  const badgeSnippet = `<script src="${origin}/badge.js"
+        data-site="site_YOUR_ID"
+        data-theme="auto" async></script>
+
+<!-- That is the whole install. Register the site on Dashboard -> Badge and
+     paste the id above. The pill links to ${origin}/verify, which only says
+     "protected" while this account actually has traffic behind it. -->`;
+
   const errorsSnippet = `// Out of credits: nothing was charged and no provider was called.
 if (res.status === 402) {
   const { precloak } = await res.json();  // credits_remaining, credits_required
@@ -179,6 +187,12 @@ const left = Number(res.headers.get('X-Precloak-Credits-Remaining'));`;
         title="Credits & errors"
         hint="The only two statuses your product must handle: 401 and 402."
         code={errorsSnippet}
+      />
+
+      <CodeCard
+        title="Protected by Precloak — badge"
+        hint="A small pill in the corner of your site, linked to a verification page backed by your real traffic."
+        code={badgeSnippet}
       />
     </div>
   );

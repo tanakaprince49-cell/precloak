@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { BadgePanel } from './BadgePanel.tsx';
 import {
   ArrowUpRight,
+  BadgeCheck,
   BarChart3,
   Check,
   Copy,
@@ -56,11 +58,12 @@ interface Pack {
   priceUsd: number;
 }
 
-type PortalTab = 'overview' | 'keys' | 'logs' | 'billing' | 'settings' | 'support';
+type PortalTab = 'overview' | 'keys' | 'badge' | 'logs' | 'billing' | 'settings' | 'support';
 
 const TABS: Array<{ id: PortalTab; label: string; icon: typeof BarChart3 }> = [
   { id: 'overview', label: 'Dashboard', icon: BarChart3 },
   { id: 'keys', label: 'API keys', icon: KeyRound },
+  { id: 'badge', label: 'Badge', icon: BadgeCheck },
   { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'billing', label: 'Billing', icon: CreditCard },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
@@ -1003,6 +1006,7 @@ export function AccountPortal({
               />
             ) : null}
             {tab === 'keys' ? <KeysPanel onCredits={() => setTab('overview')} account={account} /> : null}
+            {tab === 'badge' ? <BadgePanel /> : null}
             {tab === 'logs' ? <LogsPanel onCredits={() => setTab('overview')} /> : null}
             {tab === 'billing' ? (
               <BillingPanel

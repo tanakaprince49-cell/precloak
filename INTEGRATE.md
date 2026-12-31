@@ -77,6 +77,15 @@ for (;;) {
 }
 ```
 
+## 4. (Optional) The badge
+
+```html
+<script src="https://your-precloak-host/badge.js" data-site="site_xxx" async></script>
+```
+
+Register the domain under **Dashboard → Badge** to get the `site_xxx` id. The pill links to a public
+verification page backed by the account's real traffic.
+
 ## Errors: handle exactly two
 
 | Status | Meaning | Do |

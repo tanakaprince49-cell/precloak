@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createPrecloakApp } from '../serverApp.ts';
 import { accountStore } from '../src/lib/account/store.ts';
 import { apiKeyStore } from '../src/lib/precloak/apiKeys.ts';
+import { siteStore } from '../src/lib/badge/sites.ts';
 import { resetThrottle } from '../src/lib/account/auth.ts';
 import { resetSignupThrottle } from '../src/lib/account/routes.ts';
 import { resetRestoreSecret, signRestoreToken, verifyRestoreToken } from '../src/lib/account/token.ts';
@@ -49,6 +50,7 @@ afterAll(async () => {
 beforeEach(() => {
   accountStore.reset();
   apiKeyStore.reset();
+  siteStore.reset();
   resetThrottle();
   resetSignupThrottle();
   cookie = '';
@@ -360,5 +362,90 @@ describe('Account restore after the process forgets it', () => {
     expect(replay.status).toBe(200);
     expect(replay.body.restored).toBe(false);
     expect(replay.body.account.credits).toBe(2500);
+  });
+});
+
+describe('Protected by Precloak badge', () => {
+  it('registers a site and backs the seal with real traffic', async () => {
+    await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: EMAIL, name: 'Tanaka', password: PASSWORD }),
+    });
+
+    const site = await api('/api/account/sites', {
+      method: 'POST',
+      body: JSON.stringify({ domain: 'https://app.acme.test/path', label: 'Acme app' }),
+    });
+    expect(site.status).toBe(201);
+    // The stored domain is normalised, and the id is unguessable rather than sequential.
+    expect(site.body.site.domain).toBe('app.acme.test');
+    expect(site.body.site.id).toMatch(/^site_[0-9a-f]{18}$/);
+    const siteId = site.body.site.id as string;
+
+    const key = await api('/api/account/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'badge', environment: 'live', scopes: ['scan', 'chat'] }),
+    });
+    const scan = await api('/api/v1/scan', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key.body.secret}` },
+      body: JSON.stringify({ text: 'mail kim@acme.test card 4111 1111 1111 1111' }),
+    });
+    expect(scan.status).toBe(200);
+
+    const status = await api(`/api/badge/status?site=${siteId}`);
+    expect(status.status).toBe(200);
+    expect(status.body.verified).toBe(true);
+    expect(status.body.requests).toBe(1);
+    expect(status.body.masked).toBe(2);
+    // Public status never leaks the account behind the site.
+    expect(JSON.stringify(status.body)).not.toContain(EMAIL);
+    expect(JSON.stringify(status.body)).not.toContain('accountId');
+
+    const page = await fetch(`${baseUrl}/verify?site=${siteId}`);
+    const html = await page.text();
+    expect(page.status).toBe(200);
+    expect(html).toContain('masks its AI traffic');
+    expect(html).toContain('app.acme.test');
+    expect(html).toContain('2'); // masked count rendered
+  });
+
+  it('cannot be faked: unknown ids and other accounts get nothing', async () => {
+    const missing = await api('/api/badge/status?site=site_000000000000000000');
+    expect(missing.status).toBe(404);
+    expect(missing.body.verified).toBe(false);
+
+    const unknownPage = await fetch(`${baseUrl}/verify?site=site_000000000000000000`);
+    const unknownHtml = await unknownPage.text();
+    expect(unknownHtml).toContain('not connected to anything');
+
+    // Another account cannot see or delete this site.
+    await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'owner@acme.test', name: 'Owner', password: PASSWORD }),
+    });
+    const site = await api('/api/account/sites', {
+      method: 'POST',
+      body: JSON.stringify({ domain: 'owner.test' }),
+    });
+    const siteId = site.body.site.id as string;
+
+    cookie = '';
+    await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'other@acme.test', name: 'Other', password: PASSWORD }),
+    });
+    expect((await api('/api/account/sites')).body.sites).toHaveLength(0);
+    expect((await api(`/api/account/sites/${siteId}`, { method: 'DELETE' })).status).toBe(404);
+  });
+
+  it('serves the embeddable widget as one self-contained file', async () => {
+    const res = await fetch(`${baseUrl}/badge.js`);
+    expect(res.status).toBe(200);
+    const source = await res.text();
+    expect(source).toContain('attachShadow({ mode: \'closed\' })');
+    expect(source).toContain('all:initial');
+    // No third-party requests, no analytics.
+    expect(source).not.toMatch(/https:\/\/(?!your-gateway)/);
   });
 });

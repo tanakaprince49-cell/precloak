@@ -49,6 +49,10 @@ import {
   type SecretCategory,
 } from './src/lib/precloak/index.ts';
 import { registerAccountRoutes } from './src/lib/account/routes.ts';
+import { accountStore } from './src/lib/account/store.ts';
+import { siteStore } from './src/lib/badge/sites.ts';
+import { renderVerifyPage } from './src/lib/badge/verifyPage.ts';
+import { BADGE_WIDGET_SOURCE } from './src/lib/badge/widget.ts';
 import { chargeRequest } from './src/lib/account/meter.ts';
 
 type RequestWithKey = Request & { precloakKey?: ApiKeyRecord };
@@ -491,6 +495,73 @@ export function createPrecloakApp(options?: GatewayRuntimeOptions) {
 
   // --- Customer accounts: signup, sessions, portal ---
   registerAccountRoutes(app);
+
+  // --- The embeddable badge itself ---
+  //
+  // Served from the API so it works on every host, including runtimes where the
+  // static build is served elsewhere. Cacheable, tiny, and identical for everyone.
+  app.get('/badge.js', (_req, res) => {
+    res.type('application/javascript');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(BADGE_WIDGET_SOURCE);
+  });
+
+  // --- Badge verification: public, aggregate-only, no auth ---
+  //
+  // The badge on a customer's site links here. It answers one question — is this
+  // site actually routing its AI traffic through Precloak — using totals, never
+  // payloads, never the account's identity.
+
+  app.get('/api/badge/status', (req, res) => {
+    const site = siteStore.find(String(req.query.site ?? ''));
+    if (!site) {
+      res.status(404).json({ verified: false, error: { message: 'Unknown site.', code: 'not_found' } });
+      return;
+    }
+
+    const account = accountStore.findById(site.accountId);
+    if (!account) {
+      // The account predates a restart and this browser has not restored it yet.
+      res.json({
+        verified: false,
+        pending: true,
+        site: { id: site.id, label: site.label, domain: site.domain },
+        note: 'Site registered. Waiting for its owner to reconnect.',
+      });
+      return;
+    }
+
+    const usage = accountStore.usageSeries(site.accountId, 90);
+    const cfg = readRuntimeConfig(options);
+    res.json({
+      verified: true,
+      site: { id: site.id, label: site.label, domain: site.domain, since: site.createdAt },
+      requests: usage.reduce((sum, bucket) => sum + bucket.requests, 0),
+      masked: usage.reduce((sum, bucket) => sum + bucket.masked, 0),
+      window: '90d',
+      mode: cfg.mockMode ? 'mock' : 'upstream',
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/verify', (req, res) => {
+    const site = siteStore.find(String(req.query.site ?? ''));
+    const account = site ? accountStore.findById(site.accountId) : null;
+    const usage = site && account ? accountStore.usageSeries(site.accountId, 90) : [];
+
+    res.type('html').send(
+      renderVerifyPage({
+        site,
+        // A site whose account has not been restored yet is neither verified nor
+        // a lie: say exactly that.
+        pending: Boolean(site) && !account,
+        requests: usage.reduce((sum, bucket) => sum + bucket.requests, 0),
+        masked: usage.reduce((sum, bucket) => sum + bucket.masked, 0),
+        origin: `${req.protocol}://${req.get('host') ?? 'localhost'}`,
+      })
+    );
+  });
 
   // --- Health & Non-Secret Runtime Config ---
 
