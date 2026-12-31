@@ -171,6 +171,7 @@ export function registerAccountRoutes(app: Express): void {
         createdAt?: unknown;
         settings?: { workspace?: unknown; lowCreditAlertPct?: unknown };
         keys?: unknown;
+        sites?: unknown;
       };
     };
 
@@ -220,6 +221,21 @@ export function registerAccountRoutes(app: Express): void {
       });
     }
 
+    // And this account's badge sites, keeping their original ids so the tag
+    // already pasted into a customer's HTML keeps resolving to the same seal.
+    const rawSites = Array.isArray(state.sites) ? state.sites.slice(0, 5) : [];
+    for (const candidate of rawSites) {
+      const site = candidate as Record<string, unknown>;
+      if (typeof site?.id !== 'string' || typeof site?.domain !== 'string') continue;
+      siteStore.restoreSite({
+        id: site.id,
+        accountId: claim.accountId,
+        label: typeof site.label === 'string' ? site.label : undefined,
+        domain: site.domain,
+        createdAt: typeof site.createdAt === 'string' ? site.createdAt : undefined,
+      });
+    }
+
     const session = accountStore.createSession(restored.account.id);
     setSessionCookie(res, session.token);
 
@@ -227,6 +243,7 @@ export function registerAccountRoutes(app: Express): void {
       account: restored.account,
       restored: restored.created,
       keys: apiKeyStore.listForAccount(restored.account.id),
+      sites: siteStore.listForAccount(restored.account.id),
       session: { expiresAt: session.expiresAt },
       restoreToken: signRestoreToken(restored.account.id, restored.account.email),
     });

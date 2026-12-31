@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BadgeCheck, Check, Copy, ExternalLink, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { BadgeCheck, Check, Copy, ExternalLink, Loader2, Plus, Trash2 } from 'lucide-react';
+import { PRECLOAK_MARK_DATA_URI } from '../../lib/badge/logo.ts';
+import { patchMirror } from '../../lib/account/mirror.ts';
 
 interface Site {
   id: string;
@@ -28,7 +30,20 @@ export function BadgePanel() {
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/account/sites', { cache: 'no-store' });
-      if (res.ok) setSites(((await res.json()) as { sites: Site[] }).sites);
+      if (res.ok) {
+        const next = ((await res.json()) as { sites: Site[] }).sites;
+        setSites(next);
+        // Mirror the ids: an installed badge snippet must keep resolving to the
+        // same seal after a restart wipes the server's memory.
+        patchMirror({
+          sites: next.map((site) => ({
+            id: site.id,
+            label: site.label,
+            domain: site.domain,
+            createdAt: site.createdAt,
+          })),
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -109,12 +124,12 @@ export function BadgePanel() {
         <div className="mt-4 rounded-2xl bg-slate-900/[0.035] p-5">
           <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8497B3]">Preview</p>
           <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-slate-900/10 bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-[#0B1528] shadow-[0_6px_18px_-8px_rgba(11,21,40,0.35)]">
-            <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+            <img src={PRECLOAK_MARK_DATA_URI} alt="" width={14} height={14} className="h-3.5 w-3.5" />
             <span className="font-semibold">Protected by Precloak</span>
           </div>
           <p className="mt-3 text-[10.5px] text-[#8497B3]">
             Bottom-right by default · follows the visitor&rsquo;s light/dark preference · dismissible ·
-            no fonts, images or tracking — one inline SVG, under 8&nbsp;KB.
+            no fonts, no image requests, no tracking — one inlined mark, about 10&nbsp;KB.
           </p>
         </div>
 

@@ -1,3 +1,4 @@
+import { PRECLOAK_MARK_DATA_URI } from './logo.ts';
 import type { Site } from './sites.ts';
 
 /**
@@ -87,8 +88,8 @@ export function renderVerifyPage(input: {
     backdrop-filter: blur(16px) saturate(150%); border-radius: 26px; padding: 34px 32px;
   }
   .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: -.02em; font-size: 15px; }
-  .dot { width: 22px; height: 22px; border-radius: 7px; background: linear-gradient(140deg,#2563EB,#38BDF8);
-         box-shadow: inset 0 1px 0 rgba(255,255,255,.7); }
+  .mark { width: 24px; height: 24px; display: block; }
+  .brand span { font-size: 15px; }
   .pill { display: inline-flex; align-items: center; gap: 7px; margin-top: 22px; padding: 6px 11px; border-radius: 999px;
           font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
           color: ${copy.tint}; background: ${copy.bg}; box-shadow: inset 0 0 0 1px ${copy.ring}; }
@@ -109,7 +110,7 @@ export function renderVerifyPage(input: {
 </head>
 <body>
   <main class="card">
-    <div class="brand"><span class="dot"></span> Precloak</div>
+    <div class="brand"><img class="mark" src="${PRECLOAK_MARK_DATA_URI}" alt="" width="24" height="24" /><span>Precloak</span></div>
     <div class="pill"><i></i> ${copy.kicker}</div>
     <h1>${copy.title}</h1>
     <p>${copy.body}</p>

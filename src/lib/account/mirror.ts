@@ -28,10 +28,19 @@ export interface MirrorKey {
   createdAt: string;
 }
 
+export interface MirrorSite {
+  id: string;
+  label: string;
+  domain: string;
+  createdAt: string;
+}
+
 export interface MirrorState {
   restoreToken: string | null;
   account: AccountSummary | null;
   keys: MirrorKey[];
+  /** Badge sites, so an installed snippet keeps resolving after a cold start. */
+  sites: MirrorSite[];
   /** Local convenience check so a returning visitor can unlock the mirror. */
   lock: { email: string; salt: string; hash: string } | null;
   savedAt: string;
@@ -63,6 +72,7 @@ export function readMirror(): MirrorState | null {
       restoreToken: typeof parsed.restoreToken === 'string' ? parsed.restoreToken : null,
       account: (parsed.account as AccountSummary) ?? null,
       keys: Array.isArray(parsed.keys) ? (parsed.keys as MirrorKey[]) : [],
+      sites: Array.isArray(parsed.sites) ? (parsed.sites as MirrorSite[]) : [],
       lock: (parsed.lock as MirrorState['lock']) ?? null,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
     };

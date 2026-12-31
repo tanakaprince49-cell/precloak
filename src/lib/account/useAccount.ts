@@ -85,6 +85,7 @@ export function useAccount() {
         state: {
           ...mirror.account,
           keys: mirror.keys,
+          sites: mirror.sites,
         },
       });
       if (status === 200 || status === 201) {
@@ -149,6 +150,7 @@ export function useAccount() {
       restoreToken: data.restoreToken ?? previous?.restoreToken ?? null,
       account: data.account,
       keys: previous?.keys ?? [],
+      sites: previous?.sites ?? [],
       lock: previous?.lock ?? null,
     });
     restoreTokenRef.current = data.restoreToken ?? previous?.restoreToken ?? null;
@@ -193,7 +195,7 @@ export function useAccount() {
           if (mirror?.restoreToken && mirror.account && (await verifyLock(mirror.lock, email, password))) {
             const restored = await postJson('/api/auth/restore', {
               restoreToken: mirror.restoreToken,
-              state: { ...mirror.account, keys: mirror.keys },
+              state: { ...mirror.account, keys: mirror.keys, sites: mirror.sites },
             });
             if (restored.status === 200 || restored.status === 201) {
               rememberSession(restored.data);

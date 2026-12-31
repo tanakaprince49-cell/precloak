@@ -448,4 +448,50 @@ describe('Protected by Precloak badge', () => {
     // No third-party requests, no analytics.
     expect(source).not.toMatch(/https:\/\/(?!your-gateway)/);
   });
+
+  it('re-seats the site with the same id after the server forgets everything', async () => {
+    const signup = await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email: EMAIL, name: 'Tanaka', password: PASSWORD }),
+    });
+    const restoreToken = signup.body.restoreToken as string;
+    expect(restoreToken).toBeTruthy();
+
+    const site = await api('/api/account/sites', {
+      method: 'POST',
+      body: JSON.stringify({ domain: 'app.acme.test', label: 'Acme app' }),
+    });
+    const siteId = site.body.site.id as string;
+
+    // Cold start: the process forgets accounts, keys and sites.
+    accountStore.reset();
+    apiKeyStore.reset();
+    siteStore.reset();
+    expect((await api(`/api/badge/status?site=${siteId}`)).status).toBe(404);
+
+    // The browser replays its mirror.
+    const restored = await api('/api/auth/restore', {
+      method: 'POST',
+      body: JSON.stringify({
+        restoreToken,
+        state: {
+          name: 'Tanaka',
+          credits: 2400,
+          creditsGranted: 2500,
+          creditsUsed: 100,
+          plan: 'trial',
+          keys: [],
+          sites: [{ id: siteId, label: 'Acme app', domain: 'app.acme.test' }],
+        },
+      }),
+    });
+
+    expect(restored.status).toBe(201);
+    // Same id: the snippet already pasted into the customer's HTML still works.
+    expect(restored.body.sites[0].id).toBe(siteId);
+    const status = await api(`/api/badge/status?site=${siteId}`);
+    expect(status.status).toBe(200);
+    expect(status.body.verified).toBe(true);
+    expect(status.body.site.domain).toBe('app.acme.test');
+  });
 });

@@ -178,11 +178,14 @@ requests screened, values masked — so the seal is backed by real traffic rathe
 image. An unknown id says "not connected to anything", which is the point.
 
 Widget rules, borrowed from badges that survive real websites: closed shadow root, `all: initial`,
-inline SVG only, no fonts, no images, no tracking, dismissible with the choice remembered, and it
-follows the visitor's light/dark preference. Served from the API (`GET /badge.js`), so it works on
+the brand mark inlined as a data URI (no image host, no CSP exception), no fonts, no tracking,
+dismissible with the choice remembered, and it follows the visitor's light/dark preference. Served from the API (`GET /badge.js`), so it works on
 any host including serverless.
 
-Register a domain under **Dashboard → Badge**; up to five per account. Runnable demo, including the
+Register a domain under **Dashboard → Badge**; up to five per account. Site ids are mirrored in the
+browser alongside the account, so an installed snippet keeps resolving to the same seal after a
+restart — but until this build has a database, a *stranger* visiting `/verify` can only see a site
+whose owner's browser has restored the account since the last cold start. Runnable demo, including the
 side-by-side "what the provider received" view: [`examples/saas-demo`](./examples/saas-demo/README.md).
 
 ---

@@ -72,6 +72,37 @@ export class SiteStore {
     return true;
   }
 
+  /**
+   * Re-seat a site from the browser mirror after a cold start.
+   *
+   * The id is preserved because it is already embedded in the customer's HTML:
+   * re-registering under a new id would silently break every installed badge.
+   */
+  restoreSite(input: {
+    id: string;
+    accountId: string;
+    label?: string;
+    domain?: string;
+    createdAt?: string;
+  }): Site | null {
+    if (typeof input.id !== 'string' || !input.id.startsWith('site_')) return null;
+    if (this.find(input.id)) return this.find(input.id);
+
+    const domain = normaliseDomain(input.domain ?? '');
+    if (!domain) return null;
+    if (this.sites.filter((site) => site.accountId === input.accountId).length >= MAX_SITES_PER_ACCOUNT) return null;
+
+    const site: Site = {
+      id: input.id,
+      accountId: input.accountId,
+      label: (input.label ?? '').trim().slice(0, 60) || domain,
+      domain,
+      createdAt: typeof input.createdAt === 'string' ? input.createdAt : new Date().toISOString(),
+    };
+    this.sites.unshift(site);
+    return site;
+  }
+
   /** Test helper. */
   reset(): void {
     this.sites = [];

@@ -5,6 +5,8 @@
  * serverless, where reading `public/` off disk is not guaranteed. Plain browser
  * JavaScript: no build step, no imports, no network calls.
  */
+import { PRECLOAK_MARK_DATA_URI } from './logo.ts';
+
 export const BADGE_WIDGET_SOURCE = String.raw`/*!
  * Protected by Precloak — embeddable badge.
  *
@@ -68,12 +70,10 @@ export const BADGE_WIDGET_SOURCE = String.raw`/*!
 
   /* ------------------------------------------------------- inline assets */
 
-  var VOLT =
-    '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">' +
-    '<path fill="currentColor" d="M12 1.8 3.7 5.1v6.2c0 5 3.5 9.7 8.3 11 4.8-1.3 8.3-6 8.3-11V5.1L12 1.8Z" opacity=".22"/>' +
-    '<path fill="currentColor" d="M12 3.5 5.3 6.1v5.2c0 4.1 2.8 7.9 6.7 9 3.9-1.1 6.7-4.9 6.7-9V6.1L12 3.5Zm0 2.3 4.9 1.9v3.6c0 3-1.9 5.8-4.9 6.8-3-1-4.9-3.8-4.9-6.8V7.7L12 5.8Z"/>' +
-    '<path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="m9.6 11.9 1.7 1.7 3.2-3.3"/>' +
-    '</svg>';
+  /* The real mark: the same glass tile as the site header and favicon. */
+  var MARK =
+    '<img class="mark" src="__PRECLOAK_MARK__" width="14" height="14" alt="" ' +
+    'decoding="async" draggable="false" />';
 
   var CROSS =
     '<svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true" focusable="false">' +
@@ -99,7 +99,8 @@ export const BADGE_WIDGET_SOURCE = String.raw`/*!
     'transition:transform .16s ease,box-shadow .16s ease;transform:translateZ(0);}' +
     '.wrap:hover{transform:translateY(-1px);box-shadow:0 10px 22px -10px rgba(11,21,40,.42);}' +
     '.wrap:focus-visible{outline:2px solid #2563EB;outline-offset:2px;}' +
-    '.mark{display:inline-flex;color:#2563EB;}' +
+    '.mark{display:inline-block;width:14px;height:14px;flex:0 0 14px;}' +
+    '.mark img{display:block;width:14px;height:14px;}' +
     '.name{font-weight:600;}' +
     '.x{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:1px;' +
     'border:0;padding:0;border-radius:999px;background:transparent;color:#8497B3;cursor:pointer;}' +
@@ -107,7 +108,7 @@ export const BADGE_WIDGET_SOURCE = String.raw`/*!
     '@media (prefers-color-scheme:dark){' +
     ':host-context(*){}}' +
     '.dark .wrap{background:rgba(11,21,40,.90);color:#EAF2FF;border-color:rgba(255,255,255,.14);}' +
-    '.dark .mark{color:#7CB3FF;}' +
+
     '.dark .x{color:#8FA6C4;}' +
     '.dark .x:hover{background:rgba(255,255,255,.12);color:#fff;}' +
     '@media (prefers-reduced-motion:reduce){.wrap{transition:none;}}';
@@ -143,7 +144,7 @@ export const BADGE_WIDGET_SOURCE = String.raw`/*!
 
     var mark = document.createElement('span');
     mark.className = 'mark';
-    mark.innerHTML = VOLT;
+    mark.innerHTML = MARK; /* data URI, so no request and no CSP work */
 
     var text = document.createElement('span');
     text.className = 'name';
@@ -199,4 +200,4 @@ export const BADGE_WIDGET_SOURCE = String.raw`/*!
     mount();
   }
 })();
-`;
+`.replace('__PRECLOAK_MARK__', PRECLOAK_MARK_DATA_URI);
