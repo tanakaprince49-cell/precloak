@@ -6,6 +6,14 @@
 
 ---
 
+## Integrating? Read one file
+
+[`INTEGRATE.md`](./INTEGRATE.md) is the whole contract — 3 endpoints, 1 auth header,
+3 snippets, 2 error cases. Hand it to a developer or a coding agent instead of the
+full README. Setup and deployment: [`INSTALL.md`](./INSTALL.md).
+
+---
+
 ## Two products, one engine
 
 | | **Precloak Personal** | **Precloak for Developers** |
